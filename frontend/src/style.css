@@ -1,0 +1,17 @@
+@import 'tailwindcss';
+
+:root {
+  font-family: Inter, ui-sans-serif, system-ui, sans-serif;
+  color: #e2e8f0;
+  background: #07111f;
+  font-synthesis: none;
+}
+
+body {
+  min-width: 320px;
+  margin: 0;
+}
+
+button {
+  cursor: pointer;
+}

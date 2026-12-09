@@ -7,8 +7,8 @@
 ## Status
 
 - VM setup is complete: Debian 13 arm64 in UTM, SSH access, and the repository mounted through VirtioFS.
-- Next: inspect one process's `/proc/PID/status` and `/proc/PID/maps`, then decide what to collect.
+- First visual version uses a Go `/proc` API and a Vite, TypeScript, and Tailwind browser app.
 
 ## Scope
 
-- Keep `ROADMAP.md` as the proposal. Defer the database, API, UI, physical page scan, cgroups, and history until the collector's first data model is clear.
+- Keep `ROADMAP.md` as the proposal. The first screen has a process picker and region rows; database, per-page and physical maps, cgroups, and history come later.

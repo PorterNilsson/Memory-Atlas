@@ -5,3 +5,4 @@
 | 2026-11-17 | System design: project purpose, Linux data sources, architecture, and database sketch | 3 | 3 |
 | 2026-12-01 | Research on Linux memory concepts and project direction | 2 | 5 |
 | 2026-12-08 | Set up Debian 13 arm64 in UTM, connected through SSH, and mounted the repository through VirtioFS | 2 | 7 |
+| 2026-12-08 | Built the first Go API and browser view for live processes and memory regions | 1 | 8 |
