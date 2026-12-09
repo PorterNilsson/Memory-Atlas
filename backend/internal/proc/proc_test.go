@@ -40,15 +40,19 @@ func TestListProcessesSkipsExitedAndKeepsUnknownMemory(t *testing.T) {
 func TestParseRegionsPreservesPathWithSpaces(t *testing.T) {
 	smaps := "7f000000-7f002000 rw-p 00000000 00:00 0 /tmp/a file (deleted)\n" +
 		"Size:                  8 kB\n" +
-		"Rss:                   4 kB\n" +
-		"Pss:                   2 kB\n" +
+		"Rss:                   8 kB\n" +
+		"Pss:                   6 kB\n" +
 		"Swap:                  0 kB\n" +
+		"Shared_Clean:          4 kB\n" +
+		"Shared_Dirty:          0 kB\n" +
+		"Private_Clean:         4 kB\n" +
+		"Private_Dirty:         0 kB\n" +
 		"VmFlags: rd wr\n"
 	regions, err := parseRegions(strings.NewReader(smaps))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(regions) != 1 || regions[0].Path != "/tmp/a file (deleted)" || regions[0].RSSKB != 4 || regions[0].Start != "0x7f000000" {
+	if len(regions) != 1 || regions[0].Path != "/tmp/a file (deleted)" || regions[0].RSSKB != 8 || regions[0].SharedCleanKB != 4 || regions[0].PrivateCleanKB != 4 || regions[0].Start != "0x7f000000" {
 		t.Fatalf("unexpected regions: %+v", regions)
 	}
 }

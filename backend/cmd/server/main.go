@@ -52,9 +52,10 @@ func newHandler(root string) http.Handler {
 			return
 		}
 		writeJSON(w, http.StatusOK, struct {
-			PID     int           `json:"pid"`
-			Regions []proc.Region `json:"regions"`
-		}{PID: pid, Regions: regions})
+			PID           int           `json:"pid"`
+			PageSizeBytes int           `json:"pageSizeBytes"`
+			Regions       []proc.Region `json:"regions"`
+		}{PID: pid, PageSizeBytes: os.Getpagesize(), Regions: regions})
 	})
 	return mux
 }

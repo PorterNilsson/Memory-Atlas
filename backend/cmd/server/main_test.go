@@ -18,7 +18,7 @@ func TestProcessAPI(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(processDir, "status"), []byte("Name:\ttest\nPPid:\t1\nVmRSS:\t4 kB\n"), 0644); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(processDir, "smaps"), []byte("1000-2000 rw-p 00000000 00:00 0 [heap]\nSize: 4 kB\nRss: 4 kB\nPss: 4 kB\nSwap: 0 kB\n"), 0644); err != nil {
+	if err := os.WriteFile(filepath.Join(processDir, "smaps"), []byte("1000-2000 rw-p 00000000 00:00 0 [heap]\nSize: 4 kB\nRss: 4 kB\nPss: 4 kB\nSwap: 0 kB\nShared_Clean: 0 kB\nShared_Dirty: 0 kB\nPrivate_Clean: 4 kB\nPrivate_Dirty: 0 kB\n"), 0644); err != nil {
 		t.Fatal(err)
 	}
 	handler := newHandler(root)

@@ -7,3 +7,4 @@
 | 2026-12-08 | Set up Debian 13 arm64 in UTM, connected through SSH, and mounted the repository through VirtioFS | 2 | 7 |
 | 2026-12-08 | Built the first Go API and browser view for live processes and memory regions | 1 | 8 |
 | 2026-12-08 | Added About and definitions, clarified region labels, and kept navigation aligned | 1 | 9 |
+| 2026-12-09 | Built the virtual address map, process memory summary, page counts, and scale controls | 3 | 12 |

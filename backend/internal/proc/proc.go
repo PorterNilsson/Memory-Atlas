@@ -21,14 +21,18 @@ type Process struct {
 }
 
 type Region struct {
-	Start  string `json:"start"`
-	End    string `json:"end"`
-	Perms  string `json:"perms"`
-	Path   string `json:"path"`
-	SizeKB uint64 `json:"sizeKb"`
-	RSSKB  uint64 `json:"rssKb"`
-	PSSKB  uint64 `json:"pssKb"`
-	SwapKB uint64 `json:"swapKb"`
+	Start          string `json:"start"`
+	End            string `json:"end"`
+	Perms          string `json:"perms"`
+	Path           string `json:"path"`
+	SizeKB         uint64 `json:"sizeKb"`
+	RSSKB          uint64 `json:"rssKb"`
+	PSSKB          uint64 `json:"pssKb"`
+	SwapKB         uint64 `json:"swapKb"`
+	SharedCleanKB  uint64 `json:"sharedCleanKb"`
+	SharedDirtyKB  uint64 `json:"sharedDirtyKb"`
+	PrivateCleanKB uint64 `json:"privateCleanKb"`
+	PrivateDirtyKB uint64 `json:"privateDirtyKb"`
 }
 
 var regionHeader = regexp.MustCompile(`^([0-9a-fA-F]+)-([0-9a-fA-F]+)\s+(\S+)\s+\S+\s+\S+\s+\d+\s*(.*)$`)
@@ -132,7 +136,7 @@ func parseRegions(reader io.Reader) ([]Region, error) {
 		if current == nil {
 			return nil
 		}
-		for _, key := range []string{"Size", "Rss", "Pss", "Swap"} {
+		for _, key := range []string{"Size", "Rss", "Pss", "Swap", "Shared_Clean", "Shared_Dirty", "Private_Clean", "Private_Dirty"} {
 			if !seen[key] {
 				return fmt.Errorf("region %s lacks %s", current.Start, key)
 			}
@@ -173,7 +177,7 @@ func parseRegions(reader io.Reader) ([]Region, error) {
 		if !ok {
 			continue
 		}
-		if key != "Size" && key != "Rss" && key != "Pss" && key != "Swap" {
+		if key != "Size" && key != "Rss" && key != "Pss" && key != "Swap" && key != "Shared_Clean" && key != "Shared_Dirty" && key != "Private_Clean" && key != "Private_Dirty" {
 			continue
 		}
 		n, err := parseKB(strings.TrimSpace(value))
@@ -190,6 +194,14 @@ func parseRegions(reader io.Reader) ([]Region, error) {
 			current.PSSKB = n
 		case "Swap":
 			current.SwapKB = n
+		case "Shared_Clean":
+			current.SharedCleanKB = n
+		case "Shared_Dirty":
+			current.SharedDirtyKB = n
+		case "Private_Clean":
+			current.PrivateCleanKB = n
+		case "Private_Dirty":
+			current.PrivateDirtyKB = n
 		}
 	}
 	if err := scanner.Err(); err != nil {

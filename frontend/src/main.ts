@@ -1,5 +1,6 @@
 import './style.css'
 import { aboutHtml } from './about'
+import { renderMemoryMap, type Region } from './memoryMap'
 
 type Process = {
   pid: number
@@ -7,17 +8,6 @@ type Process = {
   name: string
   vmSizeKb: number | null
   rssKb: number | null
-}
-
-type Region = {
-  start: string
-  end: string
-  perms: string
-  path: string
-  sizeKb: number
-  rssKb: number
-  pssKb: number
-  swapKb: number
 }
 
 const app = document.querySelector<HTMLDivElement>('#app')!
@@ -49,9 +39,10 @@ app.innerHTML = `
         <div id="process-list" class="max-h-[70vh] space-y-1 overflow-y-auto"></div>
       </aside>
       <main class="min-w-0 rounded-xl border border-slate-700/70 bg-slate-900/70 p-5">
-        <div id="selection" class="mb-6"></div>
+        <div id="selection" class="mb-5"></div>
+        <div id="summary" class="mb-5"></div>
         <p id="region-message" class="text-sm text-slate-400" role="status"></p>
-        <div id="regions" class="space-y-3"></div>
+        <div id="regions"></div>
       </main>
     </div>
     <div id="about-view" hidden></div>
@@ -68,6 +59,7 @@ const processMessage = element<HTMLParagraphElement>('process-message')
 const processList = element<HTMLDivElement>('process-list')
 const search = element<HTMLInputElement>('search')
 const selection = element<HTMLDivElement>('selection')
+const summary = element<HTMLDivElement>('summary')
 const regionMessage = element<HTMLParagraphElement>('region-message')
 const regions = element<HTMLDivElement>('regions')
 aboutView.innerHTML = aboutHtml
@@ -162,47 +154,75 @@ function renderSelection(): void {
   title.textContent = `${selected.name} · PID ${selected.pid}`
   const details = document.createElement('p')
   details.className = 'mt-2 text-sm text-slate-400'
-  details.textContent = `Parent ${selected.ppid} · Virtual ${formatMemory(selected.vmSizeKb)} · RSS ${formatMemory(selected.rssKb)}`
+  details.textContent = `Parent ${selected.ppid} · Virtual ${formatMemory(selected.vmSizeKb)}`
   selection.append(title, details)
 }
 
-function renderRegions(items: Region[]): void {
-  regions.replaceChildren()
-  for (const region of items) {
-    const row = document.createElement('article')
-    row.className = 'rounded-lg border border-slate-700/60 bg-slate-950/60 p-4'
-    const title = document.createElement('div')
-    title.className = 'flex flex-wrap items-baseline justify-between gap-2'
-    const path = document.createElement('span')
-    path.className = 'break-all font-mono text-sm text-white'
-    path.textContent = region.path || '[anonymous]'
-    const amount = document.createElement('span')
-    amount.className = 'shrink-0 text-sm text-cyan-200'
-    amount.textContent = `${formatMemory(region.rssKb)} / ${formatMemory(region.sizeKb)} resident`
-    title.append(path, amount)
-    const address = document.createElement('p')
-    address.className = 'mt-1 break-all font-mono text-xs text-slate-500'
-    address.textContent = `${region.start}–${region.end} · ${region.perms} · PSS ${formatMemory(region.pssKb)} · Swap ${formatMemory(region.swapKb)}`
-    const track = document.createElement('div')
-    track.className = 'mt-3 h-2 overflow-hidden rounded-full bg-slate-800'
-    track.setAttribute('role', 'progressbar')
-    track.setAttribute(
-      'aria-label',
-      `Resident fraction for ${region.path || 'anonymous region'}`,
-    )
-    const percent = region.sizeKb
-      ? Math.min(100, (region.rssKb / region.sizeKb) * 100)
-      : 0
-    track.setAttribute('aria-valuenow', String(Math.round(percent)))
-    track.setAttribute('aria-valuemin', '0')
-    track.setAttribute('aria-valuemax', '100')
-    const fill = document.createElement('div')
-    fill.className = 'h-full rounded-full bg-cyan-400'
-    fill.style.width = `${percent}%`
-    track.append(fill)
-    row.append(title, address, track)
-    regions.append(row)
+function renderSummary(items: Region[]): void {
+  summary.replaceChildren()
+  if (items.length === 0) return
+  const totals = items.reduce(
+    (sum, region) => ({
+      rss: sum.rss + region.rssKb,
+      pss: sum.pss + region.pssKb,
+      uss: sum.uss + region.privateCleanKb + region.privateDirtyKb,
+      shared: sum.shared + region.sharedCleanKb + region.sharedDirtyKb,
+      swap: sum.swap + region.swapKb,
+    }),
+    { rss: 0, pss: 0, uss: 0, shared: 0, swap: 0 },
+  )
+  const heading = document.createElement('h3')
+  heading.className = 'mb-2 text-sm font-semibold text-white'
+  heading.textContent = 'Process memory: resident RAM and swap'
+  const pss = Math.min(totals.rss, totals.pss)
+  const uss = Math.min(pss, totals.uss)
+  const remainingRss = totals.rss - pss
+  const totalWidth = totals.rss + totals.swap
+  const track = document.createElement('div')
+  track.className = 'flex h-7 overflow-hidden rounded-lg bg-slate-800'
+  track.setAttribute('role', 'img')
+  track.setAttribute(
+    'aria-label',
+    `USS ${formatMemory(totals.uss)}, PSS ${formatMemory(totals.pss)} including USS, RSS minus PSS ${formatMemory(remainingRss)}, swap ${formatMemory(totals.swap)}`,
+  )
+  const pssPart = document.createElement('div')
+  pssPart.className = 'flex h-full bg-cyan-400'
+  pssPart.style.width = `${totalWidth ? (pss / totalWidth) * 100 : 0}%`
+  const ussPart = document.createElement('div')
+  ussPart.className = 'h-full bg-emerald-400'
+  ussPart.style.width = `${pss ? (uss / pss) * 100 : 0}%`
+  pssPart.append(ussPart)
+  const remainingPart = document.createElement('div')
+  remainingPart.className = 'h-full bg-violet-400'
+  remainingPart.style.width = `${totalWidth ? (remainingRss / totalWidth) * 100 : 0}%`
+  const swapPart = document.createElement('div')
+  swapPart.className = 'h-full bg-amber-400'
+  swapPart.style.width = `${totalWidth ? (totals.swap / totalWidth) * 100 : 0}%`
+  track.append(pssPart, remainingPart, swapPart)
+  const legend = document.createElement('div')
+  legend.className = 'mt-3 grid gap-2 text-xs sm:grid-cols-2'
+  for (const part of [
+    { name: 'USS', value: totals.uss, color: 'bg-emerald-400' },
+    { name: 'PSS (includes USS)', value: totals.pss, color: 'bg-cyan-400' },
+    { name: 'RSS − PSS', value: remainingRss, color: 'bg-violet-400' },
+    { name: 'Swap', value: totals.swap, color: 'bg-amber-400' },
+  ]) {
+    const item = document.createElement('div')
+    item.className = 'flex items-center gap-2 text-slate-300'
+    const swatch = document.createElement('span')
+    swatch.className = `h-2.5 w-2.5 shrink-0 rounded-sm ${part.color}`
+    const value = document.createElement('span')
+    value.textContent = `${part.name} ${formatMemory(part.value)}`
+    item.append(swatch, value)
+    legend.append(item)
   }
+  const totalsLine = document.createElement('p')
+  totalsLine.className = 'mt-2 text-xs text-slate-300'
+  totalsLine.textContent = `RSS ${formatMemory(totals.rss)} · PSS ${formatMemory(totals.pss)}`
+  const caveat = document.createElement('p')
+  caveat.className = 'mt-1 text-xs leading-5 text-slate-400'
+  caveat.textContent = `Green USS is part of the cyan PSS span; PSS is part of RSS. Swap is outside RSS. Multiply mapped: ${formatMemory(totals.shared)} (may include two mappings in this process).`
+  summary.append(heading, track, legend, totalsLine, caveat)
 }
 
 async function selectProcess(process: Process): Promise<void> {
@@ -211,14 +231,17 @@ async function selectProcess(process: Process): Promise<void> {
   selected = process
   renderProcesses()
   renderSelection()
+  summary.replaceChildren()
   regions.replaceChildren()
   regionMessage.textContent = 'Loading memory regions…'
   try {
-    const result = await fetchJSON<{ pid: number; regions: Region[] }>(
-      `/api/processes/${process.pid}/regions`,
-      regionRequest.signal,
-    )
-    renderRegions(result.regions)
+    const result = await fetchJSON<{
+      pid: number
+      pageSizeBytes: number
+      regions: Region[]
+    }>(`/api/processes/${process.pid}/regions`, regionRequest.signal)
+    renderSummary(result.regions)
+    renderMemoryMap(regions, result.regions, result.pageSizeBytes)
     regionMessage.textContent = result.regions.length
       ? ''
       : 'No user-space regions reported. Kernel threads often have none.'
@@ -241,6 +264,7 @@ async function loadProcesses(): Promise<void> {
       } else {
         regionRequest?.abort()
         selected = null
+        summary.replaceChildren()
         regions.replaceChildren()
         regionMessage.textContent = 'The selected process has exited.'
         renderSelection()

@@ -1,13 +1,13 @@
 # Memory Atlas
 
-A live, read-only view of memory used by processes in a Linux VM. The first screen lists processes and shows each selected process's virtual memory regions and resident fraction.
+A live, read-only view of memory used by processes in a Linux VM. The first screen lists processes and shows each selected process's memory summary and scrollable virtual address map.
 
 ## Layout
 
 - `backend/`: Go API that reads Linux `/proc` directly.
 - `frontend/`: Vite, TypeScript, and Tailwind browser app.
 
-No database is used in this first version. All values are read when you select a process or press Refresh. The process list uses `VmRSS` and `VmSize` from `/proc/PID/status`; these are quick estimates. Region values come from `/proc/PID/smaps`. All API memory values are in KiB, and addresses are hex strings.
+No database is used in this first version. All values are read when you select a process or press Refresh. The process list uses `VmRSS` and `VmSize` from `/proc/PID/status`; these are quick estimates. The selected process's RSS, PSS, USS, and swap summary adds values from `/proc/PID/smaps`. Green USS sits inside the cyan PSS span; the rest of RSS is labeled RSS minus PSS, and swap is separate from resident RAM. "Multiply mapped" can include two mappings in the same process, so it is not an exact count of pages shared with other processes. The map has a two-option scale control: True scale shows 2 MiB at 24 px per 4 KiB, with proportional mapping heights and gaps; Overview fits the lowest through highest mapping into a compressed track and enlarges tiny blocks for labels. Use the picker to focus on a region. Previous/Next appears only in True scale to move through address windows. Selecting a region shows mapped virtual pages, resident RAM page equivalents, and swapped page equivalents using the server's page size. All API memory values are in KiB, and addresses are hex strings.
 
 ## Run in the Debian VM
 

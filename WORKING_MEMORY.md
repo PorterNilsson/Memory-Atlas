@@ -11,4 +11,4 @@
 
 ## Scope
 
-- Keep `ROADMAP.md` as the proposal. The first screen has a process picker and region rows; database, per-page and physical maps, cgroups, and history come later.
+- Keep `ROADMAP.md` as the proposal. The first screen has a process picker, process summary, and virtual address map; database, per-page and physical maps, cgroups, and history come later.
