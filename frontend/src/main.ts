@@ -1,4 +1,5 @@
 import './style.css'
+import { aboutHtml } from './about'
 
 type Process = {
   pid: number
@@ -28,9 +29,15 @@ app.innerHTML = `
         <h1 class="text-3xl font-bold tracking-tight text-white">Memory Atlas</h1>
         <p class="mt-2 text-sm text-slate-400">A live view of processes and their virtual memory regions.</p>
       </div>
-      <button id="refresh" type="button" class="rounded-lg border border-cyan-400/30 bg-cyan-400/10 px-4 py-2 text-sm font-semibold text-cyan-200 hover:bg-cyan-400/20">Refresh</button>
+      <div class="flex flex-wrap items-center gap-3">
+        <nav aria-label="Main navigation" class="flex gap-1 rounded-lg border border-slate-700 bg-slate-900 p-1 text-sm">
+          <a id="explore-link" href="#/explore" class="rounded-md px-3 py-1.5 text-slate-300 hover:text-white">Explore</a>
+          <a id="about-link" href="#/about" class="rounded-md px-3 py-1.5 text-slate-300 hover:text-white">About &amp; definitions</a>
+        </nav>
+        <button id="refresh" type="button" class="rounded-lg border border-cyan-400/30 bg-cyan-400/10 px-4 py-2 text-sm font-semibold text-cyan-200 hover:bg-cyan-400/20">Refresh</button>
+      </div>
     </header>
-    <div class="grid gap-5 lg:grid-cols-[19rem_minmax(0,1fr)]">
+    <div id="explore-view" class="grid gap-5 lg:grid-cols-[19rem_minmax(0,1fr)]">
       <aside class="rounded-xl border border-slate-700/70 bg-slate-900/70 p-4">
         <div class="mb-4 flex items-center justify-between gap-2">
           <h2 class="font-semibold text-white">Processes</h2>
@@ -47,9 +54,15 @@ app.innerHTML = `
         <div id="regions" class="space-y-3"></div>
       </main>
     </div>
+    <div id="about-view" hidden></div>
   </div>
 `
 
+const exploreView = element<HTMLDivElement>('explore-view')
+const aboutView = element<HTMLDivElement>('about-view')
+const exploreLink = element<HTMLAnchorElement>('explore-link')
+const aboutLink = element<HTMLAnchorElement>('about-link')
+const refresh = element<HTMLButtonElement>('refresh')
 const processCount = element<HTMLSpanElement>('process-count')
 const processMessage = element<HTMLParagraphElement>('process-message')
 const processList = element<HTMLDivElement>('process-list')
@@ -57,10 +70,25 @@ const search = element<HTMLInputElement>('search')
 const selection = element<HTMLDivElement>('selection')
 const regionMessage = element<HTMLParagraphElement>('region-message')
 const regions = element<HTMLDivElement>('regions')
+aboutView.innerHTML = aboutHtml
 
 let processes: Process[] = []
 let selected: Process | null = null
 let regionRequest: AbortController | null = null
+
+function syncView(): void {
+  const onAbout = window.location.hash === '#/about'
+  exploreView.hidden = onAbout
+  exploreView.style.display = onAbout ? 'none' : ''
+  aboutView.hidden = !onAbout
+  refresh.style.visibility = onAbout ? 'hidden' : 'visible'
+  refresh.disabled = onAbout
+  exploreLink.setAttribute('aria-current', onAbout ? 'false' : 'page')
+  aboutLink.setAttribute('aria-current', onAbout ? 'page' : 'false')
+  exploreLink.classList.toggle('bg-slate-700', !onAbout)
+  aboutLink.classList.toggle('bg-slate-700', onAbout)
+  document.title = onAbout ? 'About · Memory Atlas' : 'Memory Atlas'
+}
 
 function element<T extends HTMLElement>(id: string): T {
   const found = document.getElementById(id)
@@ -193,7 +221,7 @@ async function selectProcess(process: Process): Promise<void> {
     renderRegions(result.regions)
     regionMessage.textContent = result.regions.length
       ? ''
-      : 'No memory regions found.'
+      : 'No user-space regions reported. Kernel threads often have none.'
   } catch (error) {
     if (error instanceof DOMException && error.name === 'AbortError') return
     regionMessage.textContent =
@@ -225,10 +253,9 @@ async function loadProcesses(): Promise<void> {
   }
 }
 
-element<HTMLButtonElement>('refresh').addEventListener(
-  'click',
-  () => void loadProcesses(),
-)
+refresh.addEventListener('click', () => void loadProcesses())
 search.addEventListener('input', renderProcesses)
+window.addEventListener('hashchange', syncView)
+syncView()
 renderSelection()
 void loadProcesses()

@@ -47,4 +47,6 @@ npm run dev
 
 Open `http://127.0.0.1:5173`. Vite proxies `/api` through the tunnel. Run `npm run typecheck`, `npm run lint`, `npm run format:check`, and `npm run build` to check the frontend.
 
+Use **About & definitions** in the header for a short guide to virtual memory, the displayed metrics, and region labels. It is also available directly at `http://127.0.0.1:5173/#/about`.
+
 To compare the display with Linux's source data, choose a PID in the app and inspect `/proc/PID/status`, `/proc/PID/maps`, and `/proc/PID/smaps` in Debian. Processes can exit between requests; select another process or press Refresh if that happens.
