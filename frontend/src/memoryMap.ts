@@ -24,10 +24,10 @@ function label(region: Region): string {
 }
 
 function color(region: Region): string {
-  if (region.path === '[heap]') return 'bg-emerald-400'
-  if (region.path.startsWith('[stack')) return 'bg-amber-400'
-  if (region.perms.includes('x')) return 'bg-cyan-400'
-  if (region.path.startsWith('/')) return 'bg-violet-400'
+  if (region.path === '[heap]') return 'bg-map-heap'
+  if (region.path.startsWith('[stack')) return 'bg-map-stack'
+  if (region.perms.includes('x')) return 'bg-map-code'
+  if (region.path.startsWith('/')) return 'bg-map-file'
   return 'bg-slate-400'
 }
 
@@ -93,10 +93,24 @@ export function renderMemoryMap(
   paging.append(previousButton, nextButton)
   controls.append(picker, modeSwitch, paging)
 
-  const note = document.createElement('p')
-  note.className = 'mb-3 text-xs leading-5 text-slate-400'
-  note.textContent =
-    'One map, two scales. Focus shows 2 MiB at 24 px per 4 KiB for mappings and gaps. Overview spans the lowest to highest mapping, scaled to 16,000 px with short blocks enlarged for labels. Cyan: executable; violet: file; green: heap; amber: stack; gray: other.'
+  const legend = document.createElement('div')
+  legend.className =
+    'mb-3 flex flex-wrap gap-x-4 gap-y-2 text-xs text-slate-300'
+  for (const [name, swatchColor] of [
+    ['Executable mapping', 'bg-map-code'],
+    ['Non-executable file mapping', 'bg-map-file'],
+    ['Heap', 'bg-map-heap'],
+    ['Stack', 'bg-map-stack'],
+    ['Other', 'bg-slate-400'],
+  ]) {
+    const item = document.createElement('span')
+    item.className = 'inline-flex items-center gap-1.5'
+    const swatch = document.createElement('span')
+    swatch.className = `h-2.5 w-2.5 rounded-sm ${swatchColor}`
+    swatch.setAttribute('aria-hidden', 'true')
+    item.append(swatch, document.createTextNode(name))
+    legend.append(item)
+  }
   const windowLabel = document.createElement('p')
   windowLabel.className = 'mb-2 font-mono text-xs text-slate-400'
   const viewport = document.createElement('div')
@@ -161,7 +175,7 @@ export function renderMemoryMap(
   ): number {
     const previousScroll = viewport.scrollTop
     track.replaceChildren()
-    windowLabel.textContent = `0x${start.toString(16)} → 0x${end.toString(16)} · ${detailed ? '24 px / 4 KiB' : 'compressed overview'}`
+    windowLabel.textContent = `0x${start.toString(16)} → 0x${end.toString(16)}`
     const scale = detailed
       ? pixelsPerByte
       : overviewHeight / Number(end - start)
@@ -243,7 +257,7 @@ export function renderMemoryMap(
     focusStart += focusSpan
     showFocus(false)
   })
-  host.append(controls, note, windowLabel, detail, viewport)
+  host.append(controls, legend, windowLabel, detail, viewport)
   showDetail(located[chosen])
   focus()
 }

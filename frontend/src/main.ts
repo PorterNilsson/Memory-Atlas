@@ -1,6 +1,13 @@
 import './style.css'
 import { aboutHtml } from './about'
 import { renderMemoryMap, type Region } from './memoryMap'
+import { renderPhysicalMap, type MemoryInfo } from './physicalMap'
+import {
+  renderPhysicalPages,
+  type PhysicalMapper,
+  type PhysicalOverview,
+  type PhysicalPage,
+} from './physicalPages'
 
 type Process = {
   pid: number
@@ -15,16 +22,15 @@ app.innerHTML = `
   <div class="mx-auto min-h-screen max-w-7xl px-4 py-8 sm:px-6">
     <header class="mb-8 flex flex-wrap items-end justify-between gap-4">
       <div>
-        <p class="mb-2 text-xs font-semibold uppercase tracking-[0.25em] text-cyan-400">Linux memory observatory</p>
         <h1 class="text-3xl font-bold tracking-tight text-white">Memory Atlas</h1>
-        <p class="mt-2 text-sm text-slate-400">A live view of processes and their virtual memory regions.</p>
+        <p class="mt-2 text-sm font-medium tracking-wide text-accent">Linux memory observability tool</p>
       </div>
       <div class="flex flex-wrap items-center gap-3">
         <nav aria-label="Main navigation" class="flex gap-1 rounded-lg border border-slate-700 bg-slate-900 p-1 text-sm">
           <a id="explore-link" href="#/explore" class="rounded-md px-3 py-1.5 text-slate-300 hover:text-white">Explore</a>
           <a id="about-link" href="#/about" class="rounded-md px-3 py-1.5 text-slate-300 hover:text-white">About &amp; definitions</a>
         </nav>
-        <button id="refresh" type="button" class="rounded-lg border border-cyan-400/30 bg-cyan-400/10 px-4 py-2 text-sm font-semibold text-cyan-200 hover:bg-cyan-400/20">Refresh</button>
+        <button id="refresh" type="button" class="rounded-lg border border-accent/40 bg-accent/15 px-4 py-2 text-sm font-semibold text-accent hover:bg-accent/25">Refresh</button>
       </div>
     </header>
     <div id="explore-view" class="grid gap-5 lg:grid-cols-[19rem_minmax(0,1fr)]">
@@ -34,15 +40,28 @@ app.innerHTML = `
           <span id="process-count" class="text-xs text-slate-400"></span>
         </div>
         <label for="search" class="sr-only">Search processes by name or PID</label>
-        <input id="search" type="search" placeholder="Search name or PID" class="mb-3 w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white outline-none placeholder:text-slate-500 focus:border-cyan-400" />
+        <input id="search" type="search" placeholder="Search name or PID" class="mb-3 w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white outline-none placeholder:text-slate-500 focus:border-accent" />
+        <label class="mb-3 flex items-center gap-2 text-xs text-slate-400"><input id="show-unmapped" type="checkbox" class="accent-accent" />Show tasks without user-space memory</label>
         <p id="process-message" class="mb-2 text-sm text-slate-400" role="status"></p>
         <div id="process-list" class="max-h-[70vh] space-y-1 overflow-y-auto"></div>
       </aside>
       <main class="min-w-0 rounded-xl border border-slate-700/70 bg-slate-900/70 p-5">
-        <div id="selection" class="mb-5"></div>
-        <div id="summary" class="mb-5"></div>
-        <p id="region-message" class="text-sm text-slate-400" role="status"></p>
-        <div id="regions"></div>
+        <div class="mb-5 inline-flex rounded-lg border border-slate-700 bg-slate-950 p-1" role="group" aria-label="Memory view">
+          <button id="virtual-tab" type="button" class="rounded-md px-3 py-1.5 text-sm">Process virtual</button>
+          <button id="physical-tab" type="button" class="rounded-md px-3 py-1.5 text-sm">Physical RAM</button>
+        </div>
+        <div id="virtual-pane">
+          <div id="selection" class="mb-5"></div>
+          <div id="summary" class="mb-5"></div>
+          <p id="region-message" class="text-sm text-slate-400" role="status"></p>
+          <div id="regions"></div>
+        </div>
+        <div id="physical-pane" hidden>
+          <p id="memory-message" class="text-sm text-slate-400" role="status"></p>
+          <div id="physical-map"></div>
+          <p id="physical-page-message" class="mt-4 text-sm text-slate-400" role="status"></p>
+          <div id="physical-page-map"></div>
+        </div>
       </main>
     </div>
     <div id="about-view" hidden></div>
@@ -58,6 +77,17 @@ const processCount = element<HTMLSpanElement>('process-count')
 const processMessage = element<HTMLParagraphElement>('process-message')
 const processList = element<HTMLDivElement>('process-list')
 const search = element<HTMLInputElement>('search')
+const showUnmapped = element<HTMLInputElement>('show-unmapped')
+const virtualTab = element<HTMLButtonElement>('virtual-tab')
+const physicalTab = element<HTMLButtonElement>('physical-tab')
+const virtualPane = element<HTMLDivElement>('virtual-pane')
+const physicalPane = element<HTMLDivElement>('physical-pane')
+const memoryMessage = element<HTMLParagraphElement>('memory-message')
+const physicalMap = element<HTMLDivElement>('physical-map')
+const physicalPageMessage = element<HTMLParagraphElement>(
+  'physical-page-message',
+)
+const physicalPageMap = element<HTMLDivElement>('physical-page-map')
 const selection = element<HTMLDivElement>('selection')
 const summary = element<HTMLDivElement>('summary')
 const regionMessage = element<HTMLParagraphElement>('region-message')
@@ -67,6 +97,22 @@ aboutView.innerHTML = aboutHtml
 let processes: Process[] = []
 let selected: Process | null = null
 let regionRequest: AbortController | null = null
+let memoryLoad = 0
+let physicalFocus = '1'
+
+function setMemoryView(view: 'virtual' | 'physical'): void {
+  virtualPane.hidden = view !== 'virtual'
+  physicalPane.hidden = view !== 'physical'
+  virtualPane.style.display = view === 'virtual' ? '' : 'none'
+  physicalPane.style.display = view === 'physical' ? '' : 'none'
+  for (const [button, active] of [
+    [virtualTab, view === 'virtual'],
+    [physicalTab, view === 'physical'],
+  ] as const) {
+    button.className = `rounded-md px-3 py-1.5 text-sm ${active ? 'bg-slate-700 text-white' : 'text-slate-300 hover:bg-slate-800'}`
+    button.setAttribute('aria-pressed', String(active))
+  }
+}
 
 function syncView(): void {
   const onAbout = window.location.hash === '#/about'
@@ -108,8 +154,11 @@ function renderProcesses(): void {
   const term = search.value.trim().toLowerCase()
   const visible = processes.filter(
     (process) =>
-      process.name.toLowerCase().includes(term) ||
-      String(process.pid).includes(term),
+      (showUnmapped.checked ||
+        process.vmSizeKb !== null ||
+        process.rssKb !== null) &&
+      (process.name.toLowerCase().includes(term) ||
+        String(process.pid).includes(term)),
   )
   processCount.textContent = `${visible.length} shown`
   processList.replaceChildren()
@@ -119,7 +168,7 @@ function renderProcesses(): void {
     button.className =
       'flex w-full items-center justify-between gap-3 rounded-lg px-3 py-2 text-left text-sm hover:bg-slate-800 ' +
       (selected?.pid === process.pid
-        ? 'bg-cyan-400/15 text-cyan-100'
+        ? 'bg-accent/15 text-white'
         : 'text-slate-300')
     button.setAttribute('aria-pressed', String(selected?.pid === process.pid))
     const identity = document.createElement('span')
@@ -186,26 +235,26 @@ function renderSummary(items: Region[]): void {
     `USS ${formatMemory(totals.uss)}, PSS ${formatMemory(totals.pss)} including USS, RSS minus PSS ${formatMemory(remainingRss)}, swap ${formatMemory(totals.swap)}`,
   )
   const pssPart = document.createElement('div')
-  pssPart.className = 'flex h-full bg-cyan-400'
+  pssPart.className = 'flex h-full bg-map-code'
   pssPart.style.width = `${totalWidth ? (pss / totalWidth) * 100 : 0}%`
   const ussPart = document.createElement('div')
-  ussPart.className = 'h-full bg-emerald-400'
+  ussPart.className = 'h-full bg-map-heap'
   ussPart.style.width = `${pss ? (uss / pss) * 100 : 0}%`
   pssPart.append(ussPart)
   const remainingPart = document.createElement('div')
-  remainingPart.className = 'h-full bg-violet-400'
+  remainingPart.className = 'h-full bg-map-file'
   remainingPart.style.width = `${totalWidth ? (remainingRss / totalWidth) * 100 : 0}%`
   const swapPart = document.createElement('div')
-  swapPart.className = 'h-full bg-amber-400'
+  swapPart.className = 'h-full bg-map-stack'
   swapPart.style.width = `${totalWidth ? (totals.swap / totalWidth) * 100 : 0}%`
   track.append(pssPart, remainingPart, swapPart)
   const legend = document.createElement('div')
   legend.className = 'mt-3 grid gap-2 text-xs sm:grid-cols-2'
   for (const part of [
-    { name: 'USS', value: totals.uss, color: 'bg-emerald-400' },
-    { name: 'PSS (includes USS)', value: totals.pss, color: 'bg-cyan-400' },
-    { name: 'RSS − PSS', value: remainingRss, color: 'bg-violet-400' },
-    { name: 'Swap', value: totals.swap, color: 'bg-amber-400' },
+    { name: 'USS', value: totals.uss, color: 'bg-map-heap' },
+    { name: 'PSS (includes USS)', value: totals.pss, color: 'bg-map-code' },
+    { name: 'RSS − PSS', value: remainingRss, color: 'bg-map-file' },
+    { name: 'Swap', value: totals.swap, color: 'bg-map-stack' },
   ]) {
     const item = document.createElement('div')
     item.className = 'flex items-center gap-2 text-slate-300'
@@ -219,13 +268,17 @@ function renderSummary(items: Region[]): void {
   const totalsLine = document.createElement('p')
   totalsLine.className = 'mt-2 text-xs text-slate-300'
   totalsLine.textContent = `RSS ${formatMemory(totals.rss)} · PSS ${formatMemory(totals.pss)}`
-  const caveat = document.createElement('p')
-  caveat.className = 'mt-1 text-xs leading-5 text-slate-400'
-  caveat.textContent = `Green USS is part of the cyan PSS span; PSS is part of RSS. Swap is outside RSS. Multiply mapped: ${formatMemory(totals.shared)} (may include two mappings in this process).`
-  summary.append(heading, track, legend, totalsLine, caveat)
+  const multiplyMapped = document.createElement('p')
+  multiplyMapped.className = 'mt-1 text-xs text-slate-400'
+  multiplyMapped.textContent = `Multiply mapped: ${formatMemory(totals.shared)}`
+  summary.append(heading, track, legend, totalsLine, multiplyMapped)
 }
 
-async function selectProcess(process: Process): Promise<void> {
+async function selectProcess(
+  process: Process,
+  switchView = true,
+): Promise<void> {
+  if (switchView) setMemoryView('virtual')
   regionRequest?.abort()
   regionRequest = new AbortController()
   selected = process
@@ -252,6 +305,55 @@ async function selectProcess(process: Process): Promise<void> {
   }
 }
 
+async function loadMemory(): Promise<void> {
+  const current = ++memoryLoad
+  memoryMessage.textContent = 'Loading machine memory…'
+  try {
+    const memory = await fetchJSON<MemoryInfo>('/api/memory')
+    if (current !== memoryLoad) return
+    renderPhysicalMap(physicalMap, memory)
+    memoryMessage.textContent = ''
+  } catch (error) {
+    if (current !== memoryLoad) return
+    memoryMessage.textContent =
+      error instanceof Error ? error.message : 'Could not load machine memory.'
+  }
+  physicalPageMessage.textContent = 'Building physical RAM overview…'
+  try {
+    const result = await fetchJSON<PhysicalOverview>('/api/physical/overview')
+    if (current !== memoryLoad) return
+    renderPhysicalPages(
+      physicalPageMap,
+      result,
+      processes,
+      {
+        processFrames: (pid) =>
+          fetchJSON<number[]>(`/api/physical/process/${pid}`),
+        pages: (start, count) =>
+          fetchJSON<PhysicalPage[]>(
+            `/api/physical/pages?startPfn=${start}&count=${count}`,
+          ),
+        mappers: (start, count) =>
+          fetchJSON<{ mappers: PhysicalMapper[]; skipped: number }>(
+            `/api/physical/mappers?startPfn=${start}&count=${count}`,
+          ),
+      },
+      physicalFocus,
+      (value) => {
+        physicalFocus = value
+      },
+    )
+    physicalPageMessage.textContent = ''
+  } catch (error) {
+    if (current !== memoryLoad) return
+    physicalPageMap.replaceChildren()
+    physicalPageMessage.textContent =
+      error instanceof Error
+        ? error.message
+        : 'Could not load physical RAM overview.'
+  }
+}
+
 async function loadProcesses(): Promise<void> {
   processMessage.textContent = 'Loading processes…'
   try {
@@ -260,7 +362,7 @@ async function loadProcesses(): Promise<void> {
     if (selected) {
       const updated = processes.find((process) => process.pid === selected?.pid)
       if (updated) {
-        await selectProcess(updated)
+        await selectProcess(updated, false)
       } else {
         regionRequest?.abort()
         selected = null
@@ -269,6 +371,9 @@ async function loadProcesses(): Promise<void> {
         regionMessage.textContent = 'The selected process has exited.'
         renderSelection()
       }
+    } else {
+      const init = processes.find((process) => process.pid === 1)
+      if (init) await selectProcess(init, false)
     }
     renderProcesses()
   } catch (error) {
@@ -277,9 +382,13 @@ async function loadProcesses(): Promise<void> {
   }
 }
 
-refresh.addEventListener('click', () => void loadProcesses())
+refresh.addEventListener('click', () => void loadProcesses().then(loadMemory))
 search.addEventListener('input', renderProcesses)
+showUnmapped.addEventListener('change', renderProcesses)
+virtualTab.addEventListener('click', () => setMemoryView('virtual'))
+physicalTab.addEventListener('click', () => setMemoryView('physical'))
 window.addEventListener('hashchange', syncView)
 syncView()
+setMemoryView('virtual')
 renderSelection()
-void loadProcesses()
+void loadProcesses().then(loadMemory)

@@ -1,13 +1,13 @@
 # Memory Atlas
 
-A live, read-only view of memory used by processes in a Linux VM. The first screen lists processes and shows each selected process's memory summary and scrollable virtual address map.
+A live, read-only view of memory in a Linux VM. The app shows a selected process's virtual address map and a proportional machine RAM overview.
 
 ## Layout
 
 - `backend/`: Go API that reads Linux `/proc` directly.
 - `frontend/`: Vite, TypeScript, and Tailwind browser app.
 
-No database is used in this first version. All values are read when you select a process or press Refresh. The process list uses `VmRSS` and `VmSize` from `/proc/PID/status`; these are quick estimates. The selected process's RSS, PSS, USS, and swap summary adds values from `/proc/PID/smaps`. Green USS sits inside the cyan PSS span; the rest of RSS is labeled RSS minus PSS, and swap is separate from resident RAM. "Multiply mapped" can include two mappings in the same process, so it is not an exact count of pages shared with other processes. The map has a two-option scale control: True scale shows 2 MiB at 24 px per 4 KiB, with proportional mapping heights and gaps; Overview fits the lowest through highest mapping into a compressed track and enlarges tiny blocks for labels. Use the picker to focus on a region. Previous/Next appears only in True scale to move through address windows. Selecting a region shows mapped virtual pages, resident RAM page equivalents, and swapped page equivalents using the server's page size. All API memory values are in KiB, and addresses are hex strings.
+There is no database yet. Process data comes from `/proc/PID/status` and `/proc/PID/smaps`; machine totals come from `/proc/meminfo`. PID 1 is selected on load. Tasks with neither reported virtual size nor RSS, usually kernel threads, are hidden by default and can be shown with the checkbox. The Physical RAM tab shows total RAM to two decimal places, a proportional consumption bar, and one compressed map of all System RAM ranges from `/proc/iomem` and `/proc/kpageflags`. Its selector focuses resident pages of a process or kernel pages identified by slab and page-table flags. Selecting an overview row shows individual physical pages and process mappings found through `/proc/PID/pagemap`. Shared pages can list several processes. Unclassified pages remain “other.” Refresh reads current data again; it is not an atomic snapshot. All API memory values are in KiB, and addresses are hex strings.
 
 ## Run in the Debian VM
 
