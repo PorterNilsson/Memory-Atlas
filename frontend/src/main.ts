@@ -1,5 +1,6 @@
 import './style.css'
 import { aboutHtml } from './about'
+import { renderHistory, type PssSeries } from './history'
 import { renderMemoryMap, type Region } from './memoryMap'
 import { renderPhysicalMap, type MemoryInfo } from './physicalMap'
 import {
@@ -28,6 +29,7 @@ app.innerHTML = `
       <div class="flex flex-wrap items-center gap-3">
         <nav aria-label="Main navigation" class="flex gap-1 rounded-lg border border-slate-700 bg-slate-900 p-1 text-sm">
           <a id="explore-link" href="#/explore" class="rounded-md px-3 py-1.5 text-slate-300 hover:text-white">Explore</a>
+          <a id="history-link" href="#/history" class="rounded-md px-3 py-1.5 text-slate-300 hover:text-white">PSS history</a>
           <a id="about-link" href="#/about" class="rounded-md px-3 py-1.5 text-slate-300 hover:text-white">About &amp; definitions</a>
         </nav>
         <button id="refresh" type="button" class="rounded-lg border border-accent/40 bg-accent/15 px-4 py-2 text-sm font-semibold text-accent hover:bg-accent/25">Refresh</button>
@@ -64,14 +66,27 @@ app.innerHTML = `
         </div>
       </main>
     </div>
+    <section id="history-view" class="rounded-xl border border-slate-700/70 bg-slate-900/70 p-5" hidden>
+      <h2 class="text-xl font-semibold text-white">Process PSS over time</h2>
+      <p class="mt-2 text-sm text-slate-400">The API samples every process every 5 seconds and saves PSS in SQLite. Choose a process to see its recent samples.</p>
+      <label for="history-process" class="mt-5 block text-sm text-slate-300">Process</label>
+      <select id="history-process" class="mt-2 max-w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white"></select>
+      <p id="history-message" class="mt-4 text-sm text-slate-400" role="status"></p>
+      <div id="history-chart" class="mt-4"></div>
+    </section>
     <div id="about-view" hidden></div>
   </div>
 `
 
 const exploreView = element<HTMLDivElement>('explore-view')
+const historyView = element<HTMLElement>('history-view')
 const aboutView = element<HTMLDivElement>('about-view')
 const exploreLink = element<HTMLAnchorElement>('explore-link')
+const historyLink = element<HTMLAnchorElement>('history-link')
 const aboutLink = element<HTMLAnchorElement>('about-link')
+const historyProcess = element<HTMLSelectElement>('history-process')
+const historyMessage = element<HTMLParagraphElement>('history-message')
+const historyChart = element<HTMLDivElement>('history-chart')
 const refresh = element<HTMLButtonElement>('refresh')
 const processCount = element<HTMLSpanElement>('process-count')
 const processMessage = element<HTMLParagraphElement>('process-message')
@@ -99,6 +114,8 @@ let selected: Process | null = null
 let regionRequest: AbortController | null = null
 let memoryLoad = 0
 let physicalFocus = '1'
+let historyLoad = 0
+let historyOptions: { pid: number; startTicks: number; name: string }[] = []
 
 function setMemoryView(view: 'virtual' | 'physical'): void {
   virtualPane.hidden = view !== 'virtual'
@@ -116,16 +133,101 @@ function setMemoryView(view: 'virtual' | 'physical'): void {
 
 function syncView(): void {
   const onAbout = window.location.hash === '#/about'
-  exploreView.hidden = onAbout
-  exploreView.style.display = onAbout ? 'none' : ''
+  const onHistory = window.location.hash === '#/history'
+  exploreView.hidden = onAbout || onHistory
+  exploreView.style.display = onAbout || onHistory ? 'none' : ''
+  historyView.hidden = !onHistory
+  historyView.style.display = onHistory ? '' : 'none'
   aboutView.hidden = !onAbout
-  refresh.style.visibility = onAbout ? 'hidden' : 'visible'
+  refresh.style.visibility = onAbout || onHistory ? 'hidden' : 'visible'
   refresh.disabled = onAbout
-  exploreLink.setAttribute('aria-current', onAbout ? 'false' : 'page')
+  exploreLink.setAttribute(
+    'aria-current',
+    onAbout || onHistory ? 'false' : 'page',
+  )
+  historyLink.setAttribute('aria-current', onHistory ? 'page' : 'false')
   aboutLink.setAttribute('aria-current', onAbout ? 'page' : 'false')
-  exploreLink.classList.toggle('bg-slate-700', !onAbout)
+  exploreLink.classList.toggle('bg-slate-700', !onAbout && !onHistory)
+  historyLink.classList.toggle('bg-slate-700', onHistory)
   aboutLink.classList.toggle('bg-slate-700', onAbout)
-  document.title = onAbout ? 'About · Memory Atlas' : 'Memory Atlas'
+  document.title = onAbout
+    ? 'About · Memory Atlas'
+    : onHistory
+      ? 'PSS history · Memory Atlas'
+      : 'Memory Atlas'
+  if (onHistory) {
+    void loadHistoryProcesses()
+    void loadHistory()
+  }
+}
+
+function updateHistoryProcesses(): void {
+  const current = historyProcess.value
+  const options = historyOptions
+  const latestStarts = new Map<number, number>()
+  for (const process of options)
+    latestStarts.set(
+      process.pid,
+      Math.max(latestStarts.get(process.pid) ?? 0, process.startTicks),
+    )
+  const label = (process: (typeof options)[number]) =>
+    `${process.name} · PID ${process.pid}${process.startTicks < (latestStarts.get(process.pid) ?? 0) ? ' · earlier instance' : ''}`
+  if (
+    [...historyProcess.options].length === options.length &&
+    options.every(
+      (process, index) =>
+        historyProcess.options[index].value ===
+          `${process.pid}:${process.startTicks}` &&
+        historyProcess.options[index].textContent === label(process),
+    )
+  )
+    return
+  historyProcess.replaceChildren()
+  for (const process of options) {
+    const option = document.createElement('option')
+    option.value = `${process.pid}:${process.startTicks}`
+    option.textContent = label(process)
+    historyProcess.append(option)
+  }
+  if ([...historyProcess.options].some((option) => option.value === current))
+    historyProcess.value = current
+  else {
+    const preferred = options.find((item) => item.pid === (selected?.pid ?? 1))
+    if (preferred)
+      historyProcess.value = `${preferred.pid}:${preferred.startTicks}`
+  }
+}
+
+async function loadHistoryProcesses(): Promise<void> {
+  try {
+    historyOptions = await fetchJSON<
+      { pid: number; startTicks: number; name: string }[]
+    >('/api/history/processes')
+    updateHistoryProcesses()
+    if (!historyChart.hasChildNodes()) void loadHistory()
+  } catch (error) {
+    historyMessage.textContent =
+      error instanceof Error ? error.message : 'Could not list PSS history.'
+  }
+}
+
+async function loadHistory(): Promise<void> {
+  const identity = historyProcess.value
+  if (!identity) return
+  const [pid, startTicks] = identity.split(':')
+  const current = ++historyLoad
+  try {
+    const series = await fetchJSON<PssSeries>(
+      `/api/history/processes/${pid}?startTicks=${startTicks}`,
+    )
+    if (current !== historyLoad || historyProcess.value !== identity) return
+    renderHistory(historyChart, series)
+    historyMessage.textContent = ''
+  } catch (error) {
+    if (current !== historyLoad) return
+    historyMessage.textContent =
+      error instanceof Error ? error.message : 'Could not load PSS history.'
+  }
 }
 
 function element<T extends HTMLElement>(id: string): T {
@@ -387,7 +489,14 @@ search.addEventListener('input', renderProcesses)
 showUnmapped.addEventListener('change', renderProcesses)
 virtualTab.addEventListener('click', () => setMemoryView('virtual'))
 physicalTab.addEventListener('click', () => setMemoryView('physical'))
+historyProcess.addEventListener('change', () => void loadHistory())
 window.addEventListener('hashchange', syncView)
+window.setInterval(() => {
+  if (window.location.hash === '#/history') {
+    void loadHistoryProcesses()
+    void loadHistory()
+  }
+}, 5000)
 syncView()
 setMemoryView('virtual')
 renderSelection()

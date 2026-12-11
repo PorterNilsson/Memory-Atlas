@@ -1,21 +1,39 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"log"
 	"net/http"
 	"os"
+	"path/filepath"
 	"strconv"
 	"time"
 
+	"github.com/PorterNilsson/Memory-Atlas/backend/internal/history"
 	"github.com/PorterNilsson/Memory-Atlas/backend/internal/proc"
 )
 
 func main() {
+	dbPath := os.Getenv("MEMORY_ATLAS_DB")
+	if dbPath == "" {
+		dbPath = "/var/lib/memory-atlas/history.sqlite"
+	}
+	if err := os.MkdirAll(filepath.Dir(dbPath), 0750); err != nil {
+		log.Fatal(err)
+	}
+	store, err := history.Open(dbPath)
+	if err != nil {
+		log.Fatal(err)
+	}
+	defer store.Close()
+	go store.Poll(context.Background(), "/proc", 5*time.Second, func(err error) {
+		log.Printf("capturing PSS: %v", err)
+	})
 	server := &http.Server{
 		Addr:              "127.0.0.1:8080",
-		Handler:           newHandler("/proc"),
+		Handler:           newHandlerWithHistory("/proc", store),
 		ReadHeaderTimeout: 5 * time.Second,
 	}
 	log.Printf("Memory Atlas API listening on %s", server.Addr)
@@ -23,7 +41,43 @@ func main() {
 }
 
 func newHandler(root string) http.Handler {
+	return newHandlerWithHistory(root, nil)
+}
+
+func newHandlerWithHistory(root string, store *history.Store) http.Handler {
 	mux := http.NewServeMux()
+	if store != nil {
+		mux.HandleFunc("GET /api/history/processes", func(w http.ResponseWriter, _ *http.Request) {
+			processes, err := store.Processes()
+			if err != nil {
+				writeError(w, http.StatusInternalServerError, "could not list PSS history")
+				return
+			}
+			writeJSON(w, http.StatusOK, processes)
+		})
+		mux.HandleFunc("GET /api/history/processes/{pid}", func(w http.ResponseWriter, r *http.Request) {
+			pid, err := strconv.Atoi(r.PathValue("pid"))
+			if err != nil || pid <= 0 {
+				writeError(w, http.StatusBadRequest, "PID must be a positive integer")
+				return
+			}
+			startTicks := int64(0)
+			if raw := r.URL.Query().Get("startTicks"); raw != "" {
+				startTicks, err = strconv.ParseInt(raw, 10, 64)
+				if err != nil || startTicks <= 0 {
+					writeError(w, http.StatusBadRequest, "startTicks must be positive")
+					return
+				}
+			}
+			series, err := store.Process(pid, startTicks)
+			if err != nil {
+				log.Printf("reading PSS history for PID %d: %v", pid, err)
+				writeError(w, http.StatusInternalServerError, "could not read PSS history")
+				return
+			}
+			writeJSON(w, http.StatusOK, series)
+		})
+	}
 	mux.HandleFunc("GET /api/memory", func(w http.ResponseWriter, _ *http.Request) {
 		info, err := proc.ReadMemoryInfo(root)
 		if err != nil {

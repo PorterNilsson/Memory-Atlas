@@ -39,7 +39,7 @@ export const aboutHtml = `
 
     <section aria-labelledby="limits-heading" class="space-y-3">
       <h3 id="limits-heading" class="text-lg font-semibold text-white">What the app shows today</h3>
-      <p class="text-sm leading-6 text-slate-300">Search processes by name or PID, select one, and inspect process totals above a scrollable virtual address map. The Physical RAM tab shows a whole-machine overview and a local page window with process mappings. Select another process or press Refresh to read current data. Automatic history and saved snapshots are still to come.</p>
+      <p class="text-sm leading-6 text-slate-300">Search processes by name or PID, select one, and inspect process totals above a scrollable virtual address map. The Physical RAM tab shows a whole-machine overview and a local page window with process mappings. PSS history saves process totals every five seconds in SQLite and graphs recent samples, including those from exited processes. Select another process or press Refresh to read current live data.</p>
       <p class="text-xs leading-5 text-slate-400">Sources: <a class="text-accent underline" href="https://docs.kernel.org/filesystems/proc.html" target="_blank" rel="noopener noreferrer">Linux /proc documentation</a>, <a class="text-accent underline" href="https://man7.org/linux/man-pages/man5/proc_pid_maps.5.html" target="_blank" rel="noopener noreferrer">maps manual</a>, and <a class="text-accent underline" href="https://man7.org/linux/man-pages/man5/proc_pid_smaps.5.html" target="_blank" rel="noopener noreferrer">smaps manual</a>.</p>
     </section>
   </article>

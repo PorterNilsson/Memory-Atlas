@@ -9,3 +9,4 @@
 | 2026-12-08 | Added About and definitions, clarified region labels, and kept navigation aligned | 1 | 9 |
 | 2026-12-09 | Built the virtual address map, process memory summary, page counts, and scale controls | 3 | 12 |
 | 2026-12-10 | Added the physical RAM map, process page lookup, memory totals, and page flag explanations | 8 | 20 |
+| 2026-12-10 | Added SQLite PSS sampling and history graph; updated the roadmap and database diagram | 3 | 23 |

@@ -1,197 +1,62 @@
-# Memory Observability Tool
+# Memory Atlas roadmap
 
-A browser-based tool for seeing where a Linux machine's memory actually goes: which processes own it, which processes share it, and how it changes over time.
+Memory Atlas is a browser tool for exploring Linux process memory, physical RAM, and changes over time. The Go API runs in a Debian VM; the Vite, TypeScript, and Tailwind frontend runs in a browser. Live inspection reads Linux `/proc`. PSS history is stored in SQLite on the VM's local disk.
 
-## Project Purpose
+## Current state
 
-Tools like `top` and `htop` give you a handful of numbers per process (VSS, RSS) that are easy to misread. RSS counts a shared library's pages in full for every process that uses it, and "virtual size" says almost nothing about real RAM use. The kernel actually exposes a lot more detail, but it is spread across many `/proc` and `/sys` files that are hard to read by hand.
+| Area | Status | What exists |
+|---|---|---|
+| VM and development setup | Done | Debian arm64 in UTM, SSH access, and a VirtioFS share for the repository. |
+| Process explorer | Initial view | Searchable process list with PID, parent, virtual size, and RSS; tasks without user memory can be shown. It is a list, not a parent-child tree. |
+| Virtual memory | Done | Per-process regions from `smaps`, a scrollable address map with overview and true-scale views, and RSS, PSS, USS, swap, permissions, and page counts. Region residency is summarized; individual virtual page states are not shown yet. |
+| Physical RAM | Initial view | Machine totals from `meminfo`; a grouped, address-ordered RAM overview from `iomem` and `kpageflags`; a local page window; process focus and reverse lookup through `pagemap`. The colors describe page flags or observed mappings, not exact ownership of every page. |
+| PSS history | Done | The API polls readable processes every 5 seconds, stores PSS samples in SQLite, and serves a graph that refreshes every 5 seconds while open. Exited processes remain selectable; process start time distinguishes reused PIDs within one boot. |
+| Definitions | Done | In-app explanations for memory terms and the current views. |
 
-This project collects that data, stores snapshots of it, and shows it visually so a person can answer questions like:
+The live views and PSS collector read `/proc` sequentially, so a collection is not an atomic view of the whole machine. A process may exit or deny access during a scan. Physical pages with no observed user-process mapping cannot automatically be assigned to the kernel; they may be reserved, cached, free, or otherwise unclassified.
 
-- Which processes share the same physical page?
-- What does a process's virtual address space look like, and which parts are really in RAM?
-- Is a page resident, swapped out, or never touched?
-- Which container (cgroup) is being charged for this memory?
-- How did a process's memory change over time?
+## SQLite schema in use
 
-## Background: What the Tool Shows
-
-```
- Virtual address space (one process)                Physical RAM (whole machine)
- ┌──────────────────────────────┐                   ┌─────────────────────────────┐
- │ code        [██████░░░░]     │                   │ ▓▓▓▓ kernel                 │
- │ heap        [███░░░░░░░]     │ ───page tables──▶ │ ████ process-owned          │
- │ libc.so     [████████░░]  ◀──┼── shared by 12    │ ▒▒▒▒ file cache (shared)    │
- │ stack       [██░░░░░░░░]     │   processes       │ ░░░░ free                   │
- └──────────────────────────────┘                   └─────────────────────────────┘
-   █ in RAM   ░ not in RAM (never touched / swapped)
-```
-
-Key ideas the tool is built around:
-
-- **Virtual vs. physical:** each process sees its own private virtual addresses. The kernel's page tables translate these to real physical pages. If two processes' tables point at the same physical page, they share it.
-- **Page states:** a page is reserved (never touched), resident (in RAM), swapped out, or freed. Resident pages can also be dirty or clean, active or inactive, and shared or private.
-- **Better usage numbers:** RSS counts shared pages in full, PSS splits shared pages fairly between sharers, and USS counts only memory that would be freed if the process exited.
-- **cgroups:** the kernel charges memory to a cgroup (a container is basically one). A shared page is charged to a single cgroup, which is often different from the processes that map it.
-
-## Features
-
-### Core
-1. **Process tree:** who started whom, with per-process memory summary (VSS, RSS, PSS, USS, swap).
-2. **Virtual address map:** a process's regions (code, heap, stack, shared libraries, mapped files) drawn as colored bars, with how much of each region is actually in RAM.
-3. **Per-page state:** zoom into a region and see each page as untouched, resident, or swapped.
-4. **Physical memory map:** RAM drawn as a grid, with each cell colored by what the page is (free, kernel, file cache, process-owned) and whether it is active or inactive, dirty or clean.
-5. **Sharing view:** pick a physical page, library, or region and see every process that maps it.
-6. **Snapshot history:** take snapshots over time and store them so memory changes can be replayed.
-
-### Stretch
-7. **cgroup / container view:** group processes by cgroup, show each group's memory usage and breakdown, and show which cgroup is charged for shared pages.
-8. **Lifecycle timeline:** chart one process's memory (resident, swapped, shared) across snapshots, highlighting growth and sudden changes.
-9. **Snapshot diff:** compare two snapshots and show what was allocated, freed, or swapped.
-
-## Where the Data Comes From
-
-| Data | Source (Linux) |
-|---|---|
-| Process tree | `/proc/PID/status` (`PPid`) |
-| Virtual regions | `/proc/PID/maps`, `/proc/PID/smaps` |
-| Per-page state and physical page numbers | `/proc/PID/pagemap` (needs root) |
-| Sharing counts and page flags | `/proc/kpagecount`, `/proc/kpageflags` (needs root) |
-| Physical memory layout | `/proc/iomem` |
-| System totals | `/proc/meminfo` |
-| cgroup usage and ownership | `/sys/fs/cgroup/...`, `/proc/kpagecgroup` |
-
-The tool will run on a virtual machine for now, so root access is available for the physical page data.
-
-## Initial ERD Sketch
-
-Full per-page data for every process would be enormous, so snapshots store region-level summaries plus detail only where it is interesting (pages shared by more than one process, and pages in a region the user drills into).
+The database defaults to `/var/lib/memory-atlas/history.sqlite` inside Debian. `MEMORY_ATLAS_DB` can choose another local path. It contains PSS samples only; live region and physical-page detail are not saved.
 
 ```mermaid
 erDiagram
-    SNAPSHOT ||--o{ PROCESS_SAMPLE : contains
-    SNAPSHOT ||--o{ CGROUP_SAMPLE : contains
-    SNAPSHOT ||--o{ PHYS_SUMMARY : contains
-    SNAPSHOT ||--o{ SHARED_PAGE : contains
-    PROCESS_SAMPLE ||--o{ VMA_SAMPLE : has
-    PROCESS_SAMPLE }o--|| CGROUP_SAMPLE : "belongs to"
-    SHARED_PAGE ||--o{ SHARED_PAGE_MAPPER : "mapped by"
-    PROCESS_SAMPLE ||--o{ SHARED_PAGE_MAPPER : "maps"
+    SNAPSHOTS ||--o{ PROCESS_SAMPLES : contains
 
-    SNAPSHOT {
-        int id PK
-        datetime taken_at
-        int mem_total_kb
-        int mem_free_kb
-        int mem_available_kb
-        int swap_used_kb
+    SNAPSHOTS {
+        INTEGER id PK
+        INTEGER taken_at "Unix milliseconds"
     }
-    PROCESS_SAMPLE {
-        int id PK
-        int snapshot_id FK
-        int pid
-        int ppid
-        string name
-        int cgroup_id FK
-        int vss_kb
-        int rss_kb
-        int pss_kb
-        int uss_kb
-        int swap_kb
-    }
-    VMA_SAMPLE {
-        int id PK
-        int process_sample_id FK
-        string start_addr
-        string end_addr
-        string perms
-        string path
-        int rss_kb
-        int pss_kb
-        int shared_kb
-        int private_kb
-        int swap_kb
-    }
-    CGROUP_SAMPLE {
-        int id PK
-        int snapshot_id FK
-        string path
-        int memory_current_kb
-        int memory_max_kb
-        int anon_kb
-        int file_kb
-        int kernel_kb
-    }
-    PHYS_SUMMARY {
-        int id PK
-        int snapshot_id FK
-        int pfn_start
-        int pfn_end
-        int free_pages
-        int kernel_pages
-        int anon_pages
-        int file_pages
-        int active_pages
-        int dirty_pages
-    }
-    SHARED_PAGE {
-        int id PK
-        int snapshot_id FK
-        int pfn
-        int map_count
-        string backing_file
-        int charged_cgroup_id FK
-    }
-    SHARED_PAGE_MAPPER {
-        int shared_page_id FK
-        int process_sample_id FK
-        string virtual_addr
+    PROCESS_SAMPLES {
+        INTEGER snapshot_id PK, FK
+        INTEGER pid PK
+        INTEGER start_ticks "process start from proc stat"
+        TEXT name
+        INTEGER pss_kb
     }
 ```
 
-## Rough System Design
+`(snapshot_id, pid)` is the primary key for a process reading in one collection. `(pid, start_ticks)` distinguishes reused PIDs within one boot. A future boot identifier will make identities reliable across VM reboots. An index on `(pid, start_ticks, snapshot_id)` supports timeline queries. The graph requests the most recent 720 samples for one instance; older rows remain in SQLite. Samples are gathered only while the API is running.
 
-The frontend is not final. A browser UI is the leading option because it handles interactive, zoomable visualizations well, but that choice may change.
+## Data flow
 
 ```mermaid
 flowchart LR
-    subgraph VM["Linux Virtual Machine"]
-        KERNEL[("Kernel<br/>/proc, /sys, cgroups")]
-        COLLECTOR["Collector<br/>(runs as root)"]
-        DB[("SQLite<br/>snapshot history")]
-        API["Local API server"]
-    end
-    BROWSER["Browser UI<br/>process tree, address maps,<br/>sharing view, timeline"]
-
-    KERNEL -- "read pagemap, maps,<br/>kpageflags, cgroup stats" --> COLLECTOR
-    COLLECTOR -- "write snapshots" --> DB
-    API -- "query history" --> DB
-    API -. "live reads for drill-down" .-> COLLECTOR
-    BROWSER -- "HTTP / JSON" --> API
+    PROC["Linux /proc"] -->|live reads| API["Go API"]
+    PROC -->|smaps_rollup every 5 seconds| COLLECTOR["PSS collector in Go API"]
+    COLLECTOR --> DB[("SQLite on Debian disk")]
+    DB -->|history queries| API
+    API -->|HTTP JSON| UI["Browser UI"]
 ```
 
-How it works:
-1. The **collector** reads the kernel's files on demand or on a timer and writes a snapshot to **SQLite**.
-2. The **API server** answers queries from the database, and asks the collector for live detail when the user zooms into a specific process or region.
-3. The **browser UI** renders the views and lets the user pick processes, regions, and snapshots.
+The live process and region views use `/proc/PID/status` and `/proc/PID/smaps`. The physical view uses `/proc/meminfo`, `/proc/iomem`, `/proc/kpageflags`, and `/proc/PID/pagemap`. The history collector uses `/proc/PID/smaps_rollup` for PSS and `/proc/PID/stat` for process identity. The physical page APIs require elevated permissions in the VM.
 
-## Initial Daily Goals
+## Future work
 
-The end-of-class date is not fixed here, so these are numbered by working session. Adjust the count to match the schedule.
+1. **Improve the physical RAM visualization.** Make the whole-machine map easier to read across scales while retaining address order and local detail. Show shared mappings and uncertainty clearly, distinguish RAM address gaps, and improve page categories without claiming precise kernel or process ownership where the kernel interfaces do not provide it. The current physical view stays in place for now.
+2. **Show per-page virtual state.** Use `/proc/PID/pagemap` for a selected region to distinguish resident, swapped, and untouched virtual pages, with clear permission and accuracy limits.
+3. **Expand saved snapshots if needed.** Add process and region summaries to SQLite so more than PSS can be replayed or compared. Design retention and query limits before storing large amounts of page-level data.
+4. **Add cgroup context and snapshot comparisons.** Show cgroup memory charges and compare two saved observations after the supporting data is collected.
+5. **Complete process identity and navigation.** Add a boot identifier to saved samples, and turn the process list into a parent-child tree if that helps exploration.
 
-| Day | Goal |
-|---|---|
-| 1 | Finalize this proposal. Set up the VM and repo. Write a script that reads `/proc/PID/status` and `maps` for one process. |
-| 2 | Collector reads the process list and builds the process tree with VSS, RSS, PSS, and USS from `smaps`. |
-| 3 | Create the SQLite schema and save a full snapshot of processes and regions. |
-| 4 | Start the API server with endpoints for the process tree and a process's regions. Browser page showing the process tree. |
-| 5 | Virtual address map view: colored bars per region with resident fraction. |
-| 6 | Read `pagemap` for a selected region and show per-page state (untouched, resident, swapped). |
-| 7 | Read `kpageflags` and `/proc/iomem` and build the physical memory map view. |
-| 8 | Build the reverse index (physical page to processes) and the sharing view, starting with shared libraries. |
-| 9 | Add cgroup data and group the process tree and physical map by cgroup. |
-| 10 | Add timed snapshots and the timeline view for one process. |
-| 11 | Snapshot diff, performance tuning of full scans, and bug fixes. |
-| 12 | Polish the UI, write documentation, and prepare the demo. |
-
-If time runs short, the cgroup view, timeline, and snapshot diff are the first things to cut. The process tree, address maps, and sharing view are the heart of the project.
+The earlier proposal included a full process tree, complete physical-page ownership, cgroup tables, and a larger snapshot schema. Those remain goals rather than descriptions of the current implementation.
