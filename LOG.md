@@ -10,3 +10,4 @@
 | 2026-12-09 | Built the virtual address map, process memory summary, page counts, and scale controls | 3 | 12 |
 | 2026-12-10 | Added the physical RAM map, process page lookup, memory totals, and page flag explanations | 8 | 20 |
 | 2026-12-10 | Added SQLite PSS sampling and history graph; updated the roadmap and database diagram | 3 | 23 |
+| 2026-12-16 | Improved the memory atlas UI and page navigation | 4 | 27 |

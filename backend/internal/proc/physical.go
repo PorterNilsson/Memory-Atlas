@@ -88,23 +88,28 @@ func ReadPhysicalPages(root string, startPFN uint64, count int) ([]PhysicalPage,
 }
 
 func pageKind(flags uint64) string {
+	kinds := [...]string{"free", "slab", "page table", "anonymous", "non-anon LRU", "reserved", "other"}
+	return kinds[pageKindID(flags)]
+}
+
+func pageKindID(flags uint64) uint8 {
 	has := func(bit uint) bool { return flags&(1<<bit) != 0 }
 	switch {
 	case has(20):
-		return "no page"
+		return 6
 	case has(10):
-		return "free"
+		return 0
 	case has(7):
-		return "slab"
+		return 1
 	case has(26):
-		return "page table"
+		return 2
 	case has(12):
-		return "anonymous"
+		return 3
 	case has(5):
-		return "non-anon LRU"
+		return 4
 	case has(32):
-		return "reserved"
+		return 5
 	default:
-		return "other"
+		return 6
 	}
 }

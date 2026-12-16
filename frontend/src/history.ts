@@ -13,7 +13,7 @@ export function renderHistory(host: HTMLElement, series: PssSeries): void {
   host.replaceChildren()
   const samples = series.samples
   if (samples.length === 0) {
-    host.textContent = 'No PSS samples yet. The collector runs every 5 seconds.'
+    host.textContent = `${series.name || `PID ${series.pid}`} · No PSS samples yet. The collector runs every 5 seconds.`
     return
   }
   const latest = samples[samples.length - 1]
@@ -26,7 +26,11 @@ export function renderHistory(host: HTMLElement, series: PssSeries): void {
   const right = 20
   const top = 20
   const bottom = 36
-  const maxPss = Math.max(1, ...samples.map((sample) => sample.pssKb))
+  const minPss = Math.min(...samples.map((sample) => sample.pssKb))
+  const maxPss = Math.max(...samples.map((sample) => sample.pssKb))
+  const padding = Math.max(1, (maxPss - minPss) * 0.1)
+  const yMin = Math.max(0, minPss - padding)
+  const yMax = maxPss + padding
   const firstTime = samples[0].at
   const lastTime = latest.at
   const x = (at: number) =>
@@ -34,7 +38,7 @@ export function renderHistory(host: HTMLElement, series: PssSeries): void {
     ((at - firstTime) / Math.max(1, lastTime - firstTime)) *
       (width - left - right)
   const y = (pss: number) =>
-    height - bottom - (pss / maxPss) * (height - top - bottom)
+    height - bottom - ((pss - yMin) / (yMax - yMin)) * (height - top - bottom)
   const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg')
   svg.setAttribute('viewBox', `0 0 ${width} ${height}`)
   svg.setAttribute('role', 'img')
@@ -51,7 +55,7 @@ export function renderHistory(host: HTMLElement, series: PssSeries): void {
     return node
   }
   for (const fraction of [0, 0.5, 1]) {
-    const level = maxPss * fraction
+    const level = yMin + (yMax - yMin) * fraction
     const position = y(level)
     add('line', {
       x1: String(left),

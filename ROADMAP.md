@@ -8,9 +8,9 @@ Memory Atlas is a browser tool for exploring Linux process memory, physical RAM,
 |---|---|---|
 | VM and development setup | Done | Debian arm64 in UTM, SSH access, and a VirtioFS share for the repository. |
 | Process explorer | Initial view | Searchable process list with PID, parent, virtual size, and RSS; tasks without user memory can be shown. It is a list, not a parent-child tree. |
-| Virtual memory | Done | Per-process regions from `smaps`, a scrollable address map with overview and true-scale views, and RSS, PSS, USS, swap, permissions, and page counts. Region residency is summarized; individual virtual page states are not shown yet. |
-| Physical RAM | Initial view | Machine totals from `meminfo`; a grouped, address-ordered RAM overview from `iomem` and `kpageflags`; a local page window; process focus and reverse lookup through `pagemap`. The colors describe page flags or observed mappings, not exact ownership of every page. |
-| PSS history | Done | The API polls readable processes every 5 seconds, stores PSS samples in SQLite, and serves a graph that refreshes every 5 seconds while open. Exited processes remain selectable; process start time distinguishes reused PIDs within one boot. |
+| Virtual memory | Done | Per-process regions from `smaps`, a scrollable page-level virtual map with unmapped spans collapsed to page-count labels, and RSS, PSS, USS, swap, permissions, and per-page residency. |
+| Physical RAM | Page-level view | One canvas cell per physical base page across `iomem` System RAM ranges; address holes collapse to page-count labels. The shared process sidebar highlights resident pages, and clicking a page shows mappings found through `pagemap`. Colors show page flags, not exact ownership. |
+| PSS history | Done | The API clears prior history at startup, then polls readable processes every 5 seconds and stores PSS samples in SQLite. The graph refreshes every 5 seconds while open and scales to the selected process's observed range so decreases are visible. Exited processes remain selectable until restart; process start time distinguishes reused PIDs within one boot. |
 | Definitions | Done | In-app explanations for memory terms and the current views. |
 
 The live views and PSS collector read `/proc` sequentially, so a collection is not an atomic view of the whole machine. A process may exit or deny access during a scan. Physical pages with no observed user-process mapping cannot automatically be assigned to the kernel; they may be reserved, cached, free, or otherwise unclassified.
@@ -36,7 +36,7 @@ erDiagram
     }
 ```
 
-`(snapshot_id, pid)` is the primary key for a process reading in one collection. `(pid, start_ticks)` distinguishes reused PIDs within one boot. A future boot identifier will make identities reliable across VM reboots. An index on `(pid, start_ticks, snapshot_id)` supports timeline queries. The graph requests the most recent 720 samples for one instance; older rows remain in SQLite. Samples are gathered only while the API is running.
+`(snapshot_id, pid)` is the primary key for a process reading in one collection. `(pid, start_ticks)` distinguishes reused PIDs within one boot. A future boot identifier will make identities reliable across VM reboots. An index on `(pid, start_ticks, snapshot_id)` supports timeline queries. The graph requests the most recent 720 samples for one instance. The API clears all rows on startup; samples are gathered only while it is running.
 
 ## Data flow
 

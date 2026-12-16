@@ -56,6 +56,12 @@ func ListProcesses(root string) ([]Process, error) {
 		process, parseErr := parseStatus(file, pid)
 		closeErr := file.Close()
 		if parseErr == nil && closeErr == nil {
+			// Kernel threads have no userspace address space or RSS to inspect.
+			hasVirtualMemory := process.VmSizeKB != nil && *process.VmSizeKB > 0
+			hasResidentMemory := process.RSSKB != nil && *process.RSSKB > 0
+			if !hasVirtualMemory && !hasResidentMemory {
+				continue
+			}
 			processes = append(processes, process)
 		}
 	}

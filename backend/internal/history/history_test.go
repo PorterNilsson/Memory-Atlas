@@ -56,8 +56,16 @@ func TestCapturePersistsAndSeparatesPIDReuse(t *testing.T) {
 	if err != nil || len(series.Samples) != 2 || series.Samples[0].PSSKB != 12 || series.Samples[1].PSSKB != 20 {
 		t.Fatalf("unexpected persisted series: %+v, %v", series, err)
 	}
-	setProcess("200", "4") // Same PID, new process.
+	setProcess("100", "4")
 	if err := store.Capture(root, first.Add(10*time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	series, err = store.Process(42, 100)
+	if err != nil || len(series.Samples) != 3 || series.Samples[2].PSSKB != 4 {
+		t.Fatalf("lower PSS sample was not retained: %+v, %v", series, err)
+	}
+	setProcess("200", "4") // Same PID, new process.
+	if err := store.Capture(root, first.Add(15*time.Second)); err != nil {
 		t.Fatal(err)
 	}
 	series, err = store.Process(42, 0)
@@ -67,5 +75,16 @@ func TestCapturePersistsAndSeparatesPIDReuse(t *testing.T) {
 	processes, err := store.Processes()
 	if err != nil || len(processes) != 2 || processes[0].StartTicks != 200 || processes[1].StartTicks != 100 {
 		t.Fatalf("process identities missing from picker: %+v, %v", processes, err)
+	}
+	if err := store.Reset(); err != nil {
+		t.Fatal(err)
+	}
+	processes, err = store.Processes()
+	if err != nil || len(processes) != 0 {
+		t.Fatalf("history remained after reset: %+v, %v", processes, err)
+	}
+	series, err = store.Process(42, 0)
+	if err != nil || len(series.Samples) != 0 {
+		t.Fatalf("samples remained after reset: %+v, %v", series, err)
 	}
 }

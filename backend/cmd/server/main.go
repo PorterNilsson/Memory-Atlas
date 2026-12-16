@@ -28,6 +28,9 @@ func main() {
 		log.Fatal(err)
 	}
 	defer store.Close()
+	if err := store.Reset(); err != nil {
+		log.Fatal(err)
+	}
 	go store.Poll(context.Background(), "/proc", 5*time.Second, func(err error) {
 		log.Printf("capturing PSS: %v", err)
 	})
@@ -105,6 +108,23 @@ func newHandlerWithHistory(root string, store *history.Store) http.Handler {
 			Bins          []proc.PhysicalBin `json:"bins"`
 		}{PageSizeBytes: pageSize, Ranges: ranges, Bins: bins})
 	})
+	mux.HandleFunc("GET /api/physical/atlas", func(w http.ResponseWriter, _ *http.Request) {
+		ranges, err := proc.ReadRAMRanges(root)
+		if err != nil {
+			writeError(w, http.StatusForbidden, "cannot read physical RAM ranges; run the API as root")
+			return
+		}
+		pageSize := os.Getpagesize()
+		pageRanges, err := proc.ReadPhysicalRangeMaps(root, ranges, uint64(pageSize))
+		if err != nil {
+			writeError(w, http.StatusForbidden, "cannot read physical page flags; run the API as root")
+			return
+		}
+		writeJSON(w, http.StatusOK, struct {
+			PageSizeBytes int                     `json:"pageSizeBytes"`
+			Ranges        []proc.PhysicalRangeMap `json:"ranges"`
+		}{PageSizeBytes: pageSize, Ranges: pageRanges})
+	})
 	mux.HandleFunc("GET /api/physical/process/{pid}", func(w http.ResponseWriter, r *http.Request) {
 		pid, err := strconv.Atoi(r.PathValue("pid"))
 		if err != nil || pid <= 0 {
@@ -124,6 +144,26 @@ func newHandlerWithHistory(root string, store *history.Store) http.Handler {
 			return
 		}
 		writeJSON(w, http.StatusOK, frames)
+	})
+	mux.HandleFunc("GET /api/physical/process/{pid}/mappings", func(w http.ResponseWriter, r *http.Request) {
+		pid, err := strconv.Atoi(r.PathValue("pid"))
+		if err != nil || pid <= 0 {
+			writeError(w, http.StatusBadRequest, "PID must be a positive integer")
+			return
+		}
+		mappings, err := proc.ReadProcessMappings(root, pid, uint64(os.Getpagesize()))
+		if err != nil {
+			switch {
+			case errors.Is(err, os.ErrNotExist):
+				writeError(w, http.StatusNotFound, "process no longer exists")
+			case errors.Is(err, os.ErrPermission):
+				writeError(w, http.StatusForbidden, "cannot read process page map; run the API as root")
+			default:
+				writeError(w, http.StatusInternalServerError, "could not read process page mappings")
+			}
+			return
+		}
+		writeJSON(w, http.StatusOK, mappings)
 	})
 	mux.HandleFunc("GET /api/physical/mappers", func(w http.ResponseWriter, r *http.Request) {
 		start, startErr := strconv.ParseUint(r.URL.Query().Get("startPfn"), 10, 64)

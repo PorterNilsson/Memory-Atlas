@@ -60,6 +60,22 @@ func Open(path string) (*Store, error) {
 
 func (s *Store) Close() error { return s.db.Close() }
 
+// Reset removes all saved history while keeping the database schema intact.
+func (s *Store) Reset() error {
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if _, err := tx.Exec(`DELETE FROM process_samples`); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(`DELETE FROM snapshots`); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
 type Process struct {
 	PID        int    `json:"pid"`
 	StartTicks int64  `json:"startTicks"`

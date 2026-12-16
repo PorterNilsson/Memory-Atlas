@@ -2,12 +2,10 @@ import './style.css'
 import { aboutHtml } from './about'
 import { renderHistory, type PssSeries } from './history'
 import { renderMemoryMap, type Region } from './memoryMap'
-import { renderPhysicalMap, type MemoryInfo } from './physicalMap'
 import {
   renderPhysicalPages,
+  type PhysicalAtlas,
   type PhysicalMapper,
-  type PhysicalOverview,
-  type PhysicalPage,
 } from './physicalPages'
 
 type Process = {
@@ -27,23 +25,23 @@ app.innerHTML = `
         <p class="mt-2 text-sm font-medium tracking-wide text-accent">Linux memory observability tool</p>
       </div>
       <div class="flex flex-wrap items-center gap-3">
+        <button id="toggle-sidebar" type="button" class="rounded-lg border border-slate-700 px-3 py-2 text-sm text-slate-300 hover:bg-slate-800">Hide processes</button>
         <nav aria-label="Main navigation" class="flex gap-1 rounded-lg border border-slate-700 bg-slate-900 p-1 text-sm">
           <a id="explore-link" href="#/explore" class="rounded-md px-3 py-1.5 text-slate-300 hover:text-white">Explore</a>
           <a id="history-link" href="#/history" class="rounded-md px-3 py-1.5 text-slate-300 hover:text-white">PSS history</a>
-          <a id="about-link" href="#/about" class="rounded-md px-3 py-1.5 text-slate-300 hover:text-white">About &amp; definitions</a>
+          <a id="about-link" href="#/about" class="rounded-md px-3 py-1.5 text-slate-300 hover:text-white">About</a>
         </nav>
         <button id="refresh" type="button" class="rounded-lg border border-accent/40 bg-accent/15 px-4 py-2 text-sm font-semibold text-accent hover:bg-accent/25">Refresh</button>
       </div>
     </header>
     <div id="explore-view" class="grid gap-5 lg:grid-cols-[19rem_minmax(0,1fr)]">
-      <aside class="rounded-xl border border-slate-700/70 bg-slate-900/70 p-4">
+      <aside id="process-sidebar" class="rounded-xl border border-slate-700/70 bg-slate-900/70 p-4">
         <div class="mb-4 flex items-center justify-between gap-2">
           <h2 class="font-semibold text-white">Processes</h2>
           <span id="process-count" class="text-xs text-slate-400"></span>
         </div>
         <label for="search" class="sr-only">Search processes by name or PID</label>
         <input id="search" type="search" placeholder="Search name or PID" class="mb-3 w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white outline-none placeholder:text-slate-500 focus:border-accent" />
-        <label class="mb-3 flex items-center gap-2 text-xs text-slate-400"><input id="show-unmapped" type="checkbox" class="accent-accent" />Show tasks without user-space memory</label>
         <p id="process-message" class="mb-2 text-sm text-slate-400" role="status"></p>
         <div id="process-list" class="max-h-[70vh] space-y-1 overflow-y-auto"></div>
       </aside>
@@ -59,8 +57,6 @@ app.innerHTML = `
           <div id="regions"></div>
         </div>
         <div id="physical-pane" hidden>
-          <p id="memory-message" class="text-sm text-slate-400" role="status"></p>
-          <div id="physical-map"></div>
           <p id="physical-page-message" class="mt-4 text-sm text-slate-400" role="status"></p>
           <div id="physical-page-map"></div>
         </div>
@@ -79,6 +75,8 @@ app.innerHTML = `
 `
 
 const exploreView = element<HTMLDivElement>('explore-view')
+const processSidebar = element<HTMLElement>('process-sidebar')
+const toggleSidebar = element<HTMLButtonElement>('toggle-sidebar')
 const historyView = element<HTMLElement>('history-view')
 const aboutView = element<HTMLDivElement>('about-view')
 const exploreLink = element<HTMLAnchorElement>('explore-link')
@@ -92,13 +90,10 @@ const processCount = element<HTMLSpanElement>('process-count')
 const processMessage = element<HTMLParagraphElement>('process-message')
 const processList = element<HTMLDivElement>('process-list')
 const search = element<HTMLInputElement>('search')
-const showUnmapped = element<HTMLInputElement>('show-unmapped')
 const virtualTab = element<HTMLButtonElement>('virtual-tab')
 const physicalTab = element<HTMLButtonElement>('physical-tab')
 const virtualPane = element<HTMLDivElement>('virtual-pane')
 const physicalPane = element<HTMLDivElement>('physical-pane')
-const memoryMessage = element<HTMLParagraphElement>('memory-message')
-const physicalMap = element<HTMLDivElement>('physical-map')
 const physicalPageMessage = element<HTMLParagraphElement>(
   'physical-page-message',
 )
@@ -113,11 +108,14 @@ let processes: Process[] = []
 let selected: Process | null = null
 let regionRequest: AbortController | null = null
 let memoryLoad = 0
-let physicalFocus = '1'
+let sidebarVisible = true
+let memoryView: 'virtual' | 'physical' = 'virtual'
+let setPhysicalFocus: ((pid: number) => void) | null = null
 let historyLoad = 0
 let historyOptions: { pid: number; startTicks: number; name: string }[] = []
 
 function setMemoryView(view: 'virtual' | 'physical'): void {
+  memoryView = view
   virtualPane.hidden = view !== 'virtual'
   physicalPane.hidden = view !== 'physical'
   virtualPane.style.display = view === 'virtual' ? '' : 'none'
@@ -129,6 +127,19 @@ function setMemoryView(view: 'virtual' | 'physical'): void {
     button.className = `rounded-md px-3 py-1.5 text-sm ${active ? 'bg-slate-700 text-white' : 'text-slate-300 hover:bg-slate-800'}`
     button.setAttribute('aria-pressed', String(active))
   }
+  updateSidebarLayout()
+}
+
+function updateSidebarLayout(): void {
+  processSidebar.hidden = !sidebarVisible
+  processSidebar.style.display = sidebarVisible ? '' : 'none'
+  exploreView.className = sidebarVisible
+    ? 'grid gap-5 lg:grid-cols-[19rem_minmax(0,1fr)]'
+    : 'grid gap-5'
+  toggleSidebar.textContent = sidebarVisible
+    ? 'Hide processes'
+    : 'Show processes'
+  toggleSidebar.setAttribute('aria-expanded', String(sidebarVisible))
 }
 
 function syncView(): void {
@@ -140,6 +151,8 @@ function syncView(): void {
   historyView.style.display = onHistory ? '' : 'none'
   aboutView.hidden = !onAbout
   refresh.style.visibility = onAbout || onHistory ? 'hidden' : 'visible'
+  toggleSidebar.hidden = onAbout || onHistory
+  toggleSidebar.style.display = onAbout || onHistory ? 'none' : ''
   refresh.disabled = onAbout
   exploreLink.setAttribute(
     'aria-current',
@@ -157,21 +170,22 @@ function syncView(): void {
       : 'Memory Atlas'
   if (onHistory) {
     void loadHistoryProcesses()
-    void loadHistory()
   }
 }
 
 function updateHistoryProcesses(): void {
   const current = historyProcess.value
-  const options = historyOptions
   const latestStarts = new Map<number, number>()
-  for (const process of options)
+  for (const process of historyOptions)
     latestStarts.set(
       process.pid,
       Math.max(latestStarts.get(process.pid) ?? 0, process.startTicks),
     )
+  const options = historyOptions.filter(
+    (process) => process.startTicks === latestStarts.get(process.pid),
+  )
   const label = (process: (typeof options)[number]) =>
-    `${process.name} · PID ${process.pid}${process.startTicks < (latestStarts.get(process.pid) ?? 0) ? ' · earlier instance' : ''}`
+    `${process.name} · PID ${process.pid}`
   if (
     [...historyProcess.options].length === options.length &&
     options.every(
@@ -192,9 +206,11 @@ function updateHistoryProcesses(): void {
   if ([...historyProcess.options].some((option) => option.value === current))
     historyProcess.value = current
   else {
-    const preferred = options.find((item) => item.pid === (selected?.pid ?? 1))
+    const preferred = options.find((item) => item.pid === 1)
     if (preferred)
       historyProcess.value = `${preferred.pid}:${preferred.startTicks}`
+    else if (options.length > 0)
+      historyProcess.value = `${options[0].pid}:${options[0].startTicks}`
   }
 }
 
@@ -203,8 +219,14 @@ async function loadHistoryProcesses(): Promise<void> {
     historyOptions = await fetchJSON<
       { pid: number; startTicks: number; name: string }[]
     >('/api/history/processes')
+    if (!historyOptions.some((process) => process.pid === 1)) {
+      const pidOne = processes.find((process) => process.pid === 1)
+      if (pidOne) {
+        historyOptions.push({ pid: 1, startTicks: 0, name: pidOne.name })
+      }
+    }
     updateHistoryProcesses()
-    if (!historyChart.hasChildNodes()) void loadHistory()
+    void loadHistory()
   } catch (error) {
     historyMessage.textContent =
       error instanceof Error ? error.message : 'Could not list PSS history.'
@@ -217,8 +239,9 @@ async function loadHistory(): Promise<void> {
   const [pid, startTicks] = identity.split(':')
   const current = ++historyLoad
   try {
+    const query = startTicks === '0' ? '' : `?startTicks=${startTicks}`
     const series = await fetchJSON<PssSeries>(
-      `/api/history/processes/${pid}?startTicks=${startTicks}`,
+      `/api/history/processes/${pid}${query}`,
     )
     if (current !== historyLoad || historyProcess.value !== identity) return
     renderHistory(historyChart, series)
@@ -256,11 +279,8 @@ function renderProcesses(): void {
   const term = search.value.trim().toLowerCase()
   const visible = processes.filter(
     (process) =>
-      (showUnmapped.checked ||
-        process.vmSizeKb !== null ||
-        process.rssKb !== null) &&
-      (process.name.toLowerCase().includes(term) ||
-        String(process.pid).includes(term)),
+      process.name.toLowerCase().includes(term) ||
+      String(process.pid).includes(term),
   )
   processCount.textContent = `${visible.length} shown`
   processList.replaceChildren()
@@ -280,7 +300,10 @@ function renderProcesses(): void {
     rss.className = 'shrink-0 text-xs text-slate-400'
     rss.textContent = formatMemory(process.rssKb)
     button.append(identity, rss)
-    button.addEventListener('click', () => void selectProcess(process))
+    button.addEventListener(
+      'click',
+      () => void selectProcess(process, memoryView !== 'physical'),
+    )
     processList.append(button)
   }
   if (visible.length === 0 && !processMessage.textContent) {
@@ -384,6 +407,7 @@ async function selectProcess(
   regionRequest?.abort()
   regionRequest = new AbortController()
   selected = process
+  setPhysicalFocus?.(process.pid)
   renderProcesses()
   renderSelection()
   summary.replaceChildren()
@@ -395,11 +419,25 @@ async function selectProcess(
       pageSizeBytes: number
       regions: Region[]
     }>(`/api/processes/${process.pid}/regions`, regionRequest.signal)
+    const residentMappings = await fetchJSON<PhysicalMapper[]>(
+      `/api/physical/process/${process.pid}/mappings`,
+      regionRequest.signal,
+    )
     renderSummary(result.regions)
-    renderMemoryMap(regions, result.regions, result.pageSizeBytes)
+    renderMemoryMap(
+      regions,
+      result.regions,
+      result.pageSizeBytes,
+      process.pid,
+      residentMappings,
+      (pfn) =>
+        fetchJSON<{ mappers: PhysicalMapper[]; skipped: number }>(
+          `/api/physical/mappers?startPfn=${pfn}&count=1`,
+        ),
+    )
     regionMessage.textContent = result.regions.length
       ? ''
-      : 'No user-space regions reported. Kernel threads often have none.'
+      : 'No user-space regions reported for this process.'
   } catch (error) {
     if (error instanceof DOMException && error.name === 'AbortError') return
     regionMessage.textContent =
@@ -409,41 +447,22 @@ async function selectProcess(
 
 async function loadMemory(): Promise<void> {
   const current = ++memoryLoad
-  memoryMessage.textContent = 'Loading machine memory…'
+  physicalPageMessage.textContent = 'Building physical page map…'
   try {
-    const memory = await fetchJSON<MemoryInfo>('/api/memory')
+    const result = await fetchJSON<PhysicalAtlas>('/api/physical/atlas')
     if (current !== memoryLoad) return
-    renderPhysicalMap(physicalMap, memory)
-    memoryMessage.textContent = ''
-  } catch (error) {
-    if (current !== memoryLoad) return
-    memoryMessage.textContent =
-      error instanceof Error ? error.message : 'Could not load machine memory.'
-  }
-  physicalPageMessage.textContent = 'Building physical RAM overview…'
-  try {
-    const result = await fetchJSON<PhysicalOverview>('/api/physical/overview')
-    if (current !== memoryLoad) return
-    renderPhysicalPages(
+    setPhysicalFocus = renderPhysicalPages(
       physicalPageMap,
       result,
-      processes,
       {
-        processFrames: (pid) =>
-          fetchJSON<number[]>(`/api/physical/process/${pid}`),
-        pages: (start, count) =>
-          fetchJSON<PhysicalPage[]>(
-            `/api/physical/pages?startPfn=${start}&count=${count}`,
-          ),
+        processMappings: (pid) =>
+          fetchJSON<PhysicalMapper[]>(`/api/physical/process/${pid}/mappings`),
         mappers: (start, count) =>
           fetchJSON<{ mappers: PhysicalMapper[]; skipped: number }>(
             `/api/physical/mappers?startPfn=${start}&count=${count}`,
           ),
       },
-      physicalFocus,
-      (value) => {
-        physicalFocus = value
-      },
+      selected?.pid ?? 1,
     )
     physicalPageMessage.textContent = ''
   } catch (error) {
@@ -452,7 +471,7 @@ async function loadMemory(): Promise<void> {
     physicalPageMessage.textContent =
       error instanceof Error
         ? error.message
-        : 'Could not load physical RAM overview.'
+        : 'Could not load physical RAM page map.'
   }
 }
 
@@ -485,8 +504,11 @@ async function loadProcesses(): Promise<void> {
 }
 
 refresh.addEventListener('click', () => void loadProcesses().then(loadMemory))
+toggleSidebar.addEventListener('click', () => {
+  sidebarVisible = !sidebarVisible
+  updateSidebarLayout()
+})
 search.addEventListener('input', renderProcesses)
-showUnmapped.addEventListener('change', renderProcesses)
 virtualTab.addEventListener('click', () => setMemoryView('virtual'))
 physicalTab.addEventListener('click', () => setMemoryView('physical'))
 historyProcess.addEventListener('change', () => void loadHistory())
@@ -494,7 +516,6 @@ window.addEventListener('hashchange', syncView)
 window.setInterval(() => {
   if (window.location.hash === '#/history') {
     void loadHistoryProcesses()
-    void loadHistory()
   }
 }, 5000)
 syncView()

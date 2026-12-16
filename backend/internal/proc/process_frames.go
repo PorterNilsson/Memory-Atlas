@@ -34,6 +34,37 @@ func ReadProcessFrames(root string, pid int, pageSize uint64) ([]uint64, error) 
 	return frames, nil
 }
 
+func ReadProcessMappings(root string, pid int, pageSize uint64) ([]PhysicalMapper, error) {
+	processes, err := ListProcesses(root)
+	if err != nil {
+		return nil, err
+	}
+	name := "unknown"
+	for _, process := range processes {
+		if process.PID == pid {
+			name = process.Name
+			break
+		}
+	}
+	mappings := make([]PhysicalMapper, 0)
+	err = walkProcessFrames(root, pid, pageSize, func(pfn, virtual uint64, path string) {
+		mappings = append(mappings, PhysicalMapper{
+			PFN: pfn, PID: pid, Name: name,
+			VirtualAddress: fmt.Sprintf("0x%x", virtual), Path: path,
+		})
+	})
+	if err != nil {
+		return nil, err
+	}
+	sort.Slice(mappings, func(i, j int) bool {
+		if mappings[i].PFN != mappings[j].PFN {
+			return mappings[i].PFN < mappings[j].PFN
+		}
+		return mappings[i].VirtualAddress < mappings[j].VirtualAddress
+	})
+	return mappings, nil
+}
+
 func ReadNeighborhoodMappers(root string, startPFN uint64, count int, pageSize uint64) ([]PhysicalMapper, int, error) {
 	processes, err := ListProcesses(root)
 	if err != nil {
@@ -42,9 +73,6 @@ func ReadNeighborhoodMappers(root string, startPFN uint64, count int, pageSize u
 	mappers := make([]PhysicalMapper, 0)
 	skipped := 0
 	for _, process := range processes {
-		if process.VmSizeKB == nil && process.RSSKB == nil {
-			continue
-		}
 		err := walkProcessFrames(root, process.PID, pageSize, func(pfn, virtual uint64, path string) {
 			if pfn >= startPFN && pfn-startPFN < uint64(count) {
 				mappers = append(mappers, PhysicalMapper{

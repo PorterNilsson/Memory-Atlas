@@ -7,7 +7,7 @@ import (
 	"testing"
 )
 
-func TestListProcessesSkipsExitedAndKeepsUnknownMemory(t *testing.T) {
+func TestListProcessesSkipsExitedAndTasksWithoutUserspaceMemory(t *testing.T) {
 	root := t.TempDir()
 	for pid, status := range map[string]string{
 		"12": "Name:\tworker\nPPid:\t1\nVmSize:\t800 kB\nVmRSS:\t200 kB\n",
@@ -26,14 +26,11 @@ func TestListProcessesSkipsExitedAndKeepsUnknownMemory(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(processes) != 2 || processes[0].PID != 12 || processes[1].PID != 7 {
+	if len(processes) != 1 || processes[0].PID != 12 {
 		t.Fatalf("unexpected processes: %+v", processes)
 	}
 	if processes[0].RSSKB == nil || *processes[0].RSSKB != 200 {
 		t.Fatalf("unexpected RSS: %+v", processes[0].RSSKB)
-	}
-	if processes[1].RSSKB != nil {
-		t.Fatalf("kernel thread should have unknown RSS: %+v", processes[1].RSSKB)
 	}
 }
 
