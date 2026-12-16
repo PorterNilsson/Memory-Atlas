@@ -31,6 +31,16 @@ type Store struct {
 	db *sql.DB
 }
 
+// OpenFresh removes any prior database and SQLite journal files before opening it.
+func OpenFresh(path string) (*Store, error) {
+	for _, suffix := range []string{"-wal", "-shm", "-journal", ""} {
+		if err := os.Remove(path + suffix); err != nil && !os.IsNotExist(err) {
+			return nil, fmt.Errorf("remove previous history database %q: %w", path+suffix, err)
+		}
+	}
+	return Open(path)
+}
+
 func Open(path string) (*Store, error) {
 	db, err := sql.Open("sqlite3", path)
 	if err != nil {
@@ -59,22 +69,6 @@ func Open(path string) (*Store, error) {
 }
 
 func (s *Store) Close() error { return s.db.Close() }
-
-// Reset removes all saved history while keeping the database schema intact.
-func (s *Store) Reset() error {
-	tx, err := s.db.Begin()
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback()
-	if _, err := tx.Exec(`DELETE FROM process_samples`); err != nil {
-		return err
-	}
-	if _, err := tx.Exec(`DELETE FROM snapshots`); err != nil {
-		return err
-	}
-	return tx.Commit()
-}
 
 type Process struct {
 	PID        int    `json:"pid"`

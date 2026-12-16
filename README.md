@@ -9,7 +9,7 @@ A live view of memory in a Linux VM. The app shows a selected process's page-lev
 
 Live process data comes from `/proc/PID/status`, `/proc/PID/smaps`, and `/proc/PID/pagemap`; physical page states come from `/proc/kpageflags`. PID 1 is selected on load. The process sidebar can be hidden or shown in either memory view. Tasks with neither reported virtual size nor RSS, usually kernel threads, are hidden by default and can be shown with the checkbox. The virtual map shows one cell per base page and collapses unmapped spans into labeled gaps. The Physical RAM tab shows one cell per physical page, with address holes collapsed and labeled by page count. Select a process in the sidebar to highlight its resident pages, then click a page to list process mappings found through `/proc/PID/pagemap`. Shared pages can list several processes. Unclassified pages remain “other.” Refresh reads current data again; it is not an atomic snapshot. All API memory values are in KiB, and addresses are hex strings.
 
-The API samples each readable process's PSS from `/proc/PID/smaps_rollup` every five seconds. Each collection is saved as one SQLite snapshot. The PSS history tab graphs the most recent 720 samples for a process and scales to that process's observed range, so drops are visible. The API clears saved history at startup; exited processes stay in the picker until the next API restart. A process's kernel start time distinguishes a reused PID within one boot; the schema does not yet include a boot identifier. The database defaults to `/var/lib/memory-atlas/history.sqlite` inside Debian, away from the shared VirtioFS repository. Set `MEMORY_ATLAS_DB` to choose another local path. Samples begin when the API starts; missed intervals are not filled in.
+The API samples each readable process's PSS from `/proc/PID/smaps_rollup` every five seconds. Each collection is saved as one SQLite snapshot. The PSS history tab graphs the most recent 720 samples for a process and scales to that process's observed range, so drops are visible. At startup, the API deletes the prior SQLite database and its journal files, then creates a fresh database; history is limited to the current API run. A process's kernel start time distinguishes a reused PID within one boot. The database defaults to `/var/lib/memory-atlas/history.sqlite` inside Debian, away from the shared VirtioFS repository. Set `MEMORY_ATLAS_DB` to choose another local path. Samples begin when the API starts; missed intervals are not filled in.
 
 ## Mount the shared repository in the Debian VM
 
@@ -51,7 +51,7 @@ go build -o /tmp/memory-atlas-api ./cmd/server
 sudo /tmp/memory-atlas-api
 ```
 
-The API reads `/proc` as root and listens only on `127.0.0.1:8080` inside Debian. It creates the SQLite database, clears prior history, and starts sampling immediately. Leave this terminal running. The SQLite Go driver requires CGO and a C compiler (`gcc`).
+The API reads `/proc` as root and listens only on `127.0.0.1:8080` inside Debian. It deletes any prior SQLite database, creates a fresh one, and starts sampling immediately. Leave this terminal running. The SQLite Go driver requires CGO and a C compiler (`gcc`).
 
 ## Open the browser app on the Mac
 

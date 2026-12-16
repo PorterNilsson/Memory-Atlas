@@ -23,14 +23,11 @@ func main() {
 	if err := os.MkdirAll(filepath.Dir(dbPath), 0750); err != nil {
 		log.Fatal(err)
 	}
-	store, err := history.Open(dbPath)
+	store, err := history.OpenFresh(dbPath)
 	if err != nil {
 		log.Fatal(err)
 	}
 	defer store.Close()
-	if err := store.Reset(); err != nil {
-		log.Fatal(err)
-	}
 	go store.Poll(context.Background(), "/proc", 5*time.Second, func(err error) {
 		log.Printf("capturing PSS: %v", err)
 	})

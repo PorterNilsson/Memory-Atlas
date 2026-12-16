@@ -76,15 +76,20 @@ func TestCapturePersistsAndSeparatesPIDReuse(t *testing.T) {
 	if err != nil || len(processes) != 2 || processes[0].StartTicks != 200 || processes[1].StartTicks != 100 {
 		t.Fatalf("process identities missing from picker: %+v, %v", processes, err)
 	}
-	if err := store.Reset(); err != nil {
+	if err := store.Close(); err != nil {
 		t.Fatal(err)
 	}
+	store, err = OpenFresh(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
 	processes, err = store.Processes()
 	if err != nil || len(processes) != 0 {
-		t.Fatalf("history remained after reset: %+v, %v", processes, err)
+		t.Fatalf("history remained after fresh open: %+v, %v", processes, err)
 	}
 	series, err = store.Process(42, 0)
 	if err != nil || len(series.Samples) != 0 {
-		t.Fatalf("samples remained after reset: %+v, %v", series, err)
+		t.Fatalf("samples remained after fresh open: %+v, %v", series, err)
 	}
 }
